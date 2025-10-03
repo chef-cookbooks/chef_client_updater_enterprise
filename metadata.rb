@@ -6,9 +6,6 @@ description 'Provides custom resource for upgrading Chef Infra Client in enterpr
 version '0.1.0'
 chef_version '>= 16.0'
 
-# Dependencies
-depends 'archive', '>= 6.0.0'
-
 # Supports
 supports 'ubuntu'
 supports 'debian'

@@ -19,9 +19,6 @@ This cookbook provides a custom resource for upgrading Chef Infra Client in ente
 ### Chef
 - Chef Infra Client 16.0+
 
-### Cookbooks
-- `archive` (>= 6.0.0) - For extracting the migrate tool
-
 ## Platform Support
 
 This cookbook supports both Unix/Linux and Windows platforms with platform-specific handling:
