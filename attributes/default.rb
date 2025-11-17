@@ -9,14 +9,16 @@
 default['chef_client_updater']['mode'] = 'online'
 
 # Platform-specific migrate download URLs
-# Both Linux/Unix and Windows systems use .tgz format
 default['chef_client_updater']['migrate_download_url'] = if platform_family?('windows')
+                                                           'https://chef19-migrate-tool-rc2.s3.ap-south-1.amazonaws.com/migration-tools-.1.2.1-rc3-Windows-x86_64.zip'
+                                                         else
+                                                           'https://chef19-migrate-tool-rc2.s3.ap-south-1.amazonaws.com/migration-tools-.1.2.1-rc3-Linux-x86_64.tar.gz'
                                                          end
-nil
 
-default['chef_client_updater']['chef_client_download_url'] = nil
+default['chef_client_updater']['chef_client_download_url'] = 'https://chef-hab-migration-tool-bucket.s3.amazonaws.com/Release-Candidate-3/chef-ice/19.2.RC3/linux/x86_64/chef-ice-19.2.rc3-linux.tar.gz?AWSAccessKeyId=AKIAW4FPVFT6C42N3U6R&Signature=NceR6lLaTic41t7Dcjqb%2BmyUvjg%3D&Expires=1776916349'
 default['chef_client_updater']['license_key'] = nil
-default['chef_client_updater']['license_server'] = 'https://services.chef.io'
+# default['chef_client_updater']['license_server'] = 'https://services.chef.io'
+default['chef_client_updater']['license_server'] = nil
 default['chef_client_updater']['preserve'] = false
 default['chef_client_updater']['symlink'] = false
 
@@ -42,4 +44,4 @@ default['chef_client_updater']['post_install_script'] = [
   ]
 
 # Default desired version - should be overridden by wrapper cookbook
-default['chef_client_updater']['desired_version'] = '19.0.'
+default['chef_client_updater']['desired_version'] = '19.0.8'

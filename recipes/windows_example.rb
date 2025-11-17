@@ -40,5 +40,5 @@ chef_client_updater_enterprise 'windows_production_upgrade' do
   pre_install_script node['chef_client_updater']['pre_install_script']
   post_install_script node['chef_client_updater']['post_install_script']
   action :upgrade
-  only_if { node['chef_client_updater']['migrate_download_url'] }
+  not_if { node['chef_client_updater']['migrate_download_url'].nil? || node['chef_client_updater']['migrate_download_url'].empty? }
 end

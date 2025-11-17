@@ -11,8 +11,9 @@ chef_client_updater_enterprise 'upgrade_chef_client' do
   desired_version node['chef_client_updater']['desired_version']
   mode node['chef_client_updater']['mode']
   migrate_download_url node['chef_client_updater']['migrate_download_url']
+  chef_client_download_url node['chef_client_updater']['chef_client_download_url']
   action :upgrade
-  only_if { node['chef_client_updater']['migrate_download_url'] }
+  not_if { node['chef_client_updater']['migrate_download_url'].nil? || node['chef_client_updater']['migrate_download_url'].empty? }
 end
 
 # Example 2: Advanced usage with all options

@@ -32,7 +32,7 @@ node.override['chef_client_updater']['post_install_script'] = [
 ]
 
 # Use the custom resource
-chef_client_updater_enterpris 'production_upgrade' do
+chef_client_updater_enterprise 'production_upgrade' do
   desired_version node['chef_client_updater']['desired_version']
   mode node['chef_client_updater']['mode']
   migrate_download_url node['chef_client_updater']['migrate_download_url']
@@ -41,5 +41,5 @@ chef_client_updater_enterpris 'production_upgrade' do
   pre_install_script node['chef_client_updater']['pre_install_script']
   post_install_script node['chef_client_updater']['post_install_script']
   action :upgrade
-  only_if { node['chef_client_updater']['migrate_download_url'] }
+  not_if { node['chef_client_updater']['migrate_download_url'].nil? || node['chef_client_updater']['migrate_download_url'].empty? }
 end

@@ -115,7 +115,7 @@ action_class do
       # Parse version from output like "Chef Infra Client: 18.4.12"
       version_match = version_output.match(/Chef Infra Client:?\s*(\d+\.\d+\.\d+)/)
       if version_match
-        Mixlib::Versioning.parse(version_match[1])
+        Gem::Version.new(version_match[1])
       else
         # Fail fast if we can't parse the version
         raise Chef::Exceptions::ValidationFailed,
@@ -137,11 +137,11 @@ action_class do
     Chef::Log.info("Current Chef Infra Client version: #{current_version}")
     Chef::Log.info("Desired Chef Infra Client version: #{desired_version}")
 
-    if current_version >= desired_version
-      Chef::Log.info("Chef Infra Client is already at or above the desired version #{desired_version}. No upgrade needed.")
+    if current_version == desired_version
+      Chef::Log.info("Chef Infra Client is already at the desired version #{desired_version}. Up-to-date, no upgrade needed.")
       false
-    elsif current_version < Mixlib::Versioning.parse('19.0.0')
-      Chef::Log.warn("Current Chef Infra Client version #{current_version} is below 19.0.0. This resource only supports upgrades from versions 19.0.0 and above.")
+    elsif current_version > desired_version
+      Chef::Log.warn("Current Chef Infra Client version #{current_version} is newer than desired version #{desired_version}. Skipping downgrade.")
       false
     else
       Chef::Log.info("Chef Infra Client upgrade needed from #{current_version} to #{desired_version}")
@@ -187,10 +187,10 @@ action :upgrade do
   validate_properties!
 
   # Parse desired version
-  desired_version = Mixlib::Versioning.parse(new_resource.desired_version)
+  desired_version = Gem::Version.new(new_resource.desired_version)
 
   # First check: Ensure desired version is 19.0.0 or above
-  if desired_version < Mixlib::Versioning.parse('19.0.0')
+  if desired_version < Gem::Version.new('19.0.0')
     Chef::Log.warn("Desired Chef Infra Client version #{desired_version} is below 19.0.0. This resource only supports versions 19.0.0 and above.")
     raise Chef::Exceptions::UnsupportedAction,
           "This resource only supports Chef Infra Client versions 19.0.0 and above. Requested version: #{desired_version}"
@@ -213,7 +213,7 @@ action :upgrade do
     remote_file "#{Chef::Config[:file_cache_path]}/#{archive_filename}" do
       source new_resource.migrate_download_url
       action :create_if_missing
-      only_if { new_resource.migrate_download_url }
+      not_if { new_resource.migrate_download_url.nil? || new_resource.migrate_download_url.empty? }
     end
 
     # Extract the migrate tool using the archive_file resource
@@ -223,7 +223,7 @@ action :upgrade do
       overwrite true
       action :extract
       not_if { migrate_tool_exists? }
-      only_if { new_resource.migrate_download_url }
+      not_if { new_resource.migrate_download_url.nil? || new_resource.migrate_download_url.empty? }
     end
 
     # Make migrate tool executable (Unix/Linux only)
@@ -239,13 +239,14 @@ action :upgrade do
 
     # Use proper executable path with quotes for Windows
     executable_path = platform?('windows') ? "\"#{migrate_executable_path}\"" : migrate_executable_path
-    migrate_command << "#{executable_path} apply \"#{new_resource.mode}\""
+    migrate_command << "#{executable_path} apply #{new_resource.mode}"
 
     # Add optional parameters only if they are provided
+    # Pass Chef client download URL directly to migrate tool
     migrate_command << "--download-url \"#{new_resource.chef_client_download_url}\"" if new_resource.chef_client_download_url
     migrate_command << "--license-key #{new_resource.license_key}" if new_resource.license_key
     migrate_command << "--license-server #{new_resource.license_server}" if new_resource.license_server != 'https://services.chef.io'
-    migrate_command << "--preserve=#{new_resource.preserve}"
+    migrate_command << "--preserve-omnibus=#{new_resource.preserve}"
     migrate_command << "--symlink=#{new_resource.symlink}"
 
     # Skip Unix-specific options on Windows
@@ -257,6 +258,9 @@ action :upgrade do
 
     migrate_command << "--process-config #{new_resource.process_config}"
     migrate_command << "--habitat-upgrade=#{new_resource.habitat_upgrade}"
+
+    # Log the complete migrate command for debugging
+    Chef::Log.info("Executing migrate command: #{migrate_command.join(' ')}")
 
     # Run migrate tool using platform-appropriate command
     if platform?('windows')
