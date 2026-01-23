@@ -15,7 +15,14 @@ default['chef_client_updater']['migrate_download_url'] = if platform_family?('wi
                                                            'https://chef19-migrate-tool-rc2.s3.ap-south-1.amazonaws.com/migration-tools-.1.2.1-rc3-Linux-x86_64.tar.gz'
                                                          end
 
-default['chef_client_updater']['chef_client_download_url'] = 'https://chef-hab-migration-tool-bucket.s3.amazonaws.com/Release-Candidate-3/chef-ice/19.2.RC3/linux/x86_64/chef-ice-19.2.rc3-linux.tar.gz?AWSAccessKeyId=AKIAW4FPVFT6C42N3U6R&Signature=NceR6lLaTic41t7Dcjqb%2BmyUvjg%3D&Expires=1776916349'
+# DEPRECATED: chef_client_download_url will be removed in future versions. Use chef_version instead.
+# Only set this if you have a custom/private repository. Otherwise, leave as nil.
+default['chef_client_updater']['chef_client_download_url'] = nil
+
+# Preferred: Use version instead of chef_client_download_url
+# The migrate tool will automatically form the download URL from the version
+default['chef_client_updater']['version'] = '19.1.150'
+
 default['chef_client_updater']['license_key'] = nil
 # default['chef_client_updater']['license_server'] = 'https://services.chef.io'
 default['chef_client_updater']['license_server'] = nil
@@ -29,6 +36,7 @@ default['chef_client_updater']['selinux_ignore_warnings'] = false
 
 default['chef_client_updater']['process_config'] = 'error'
 default['chef_client_updater']['habitat_upgrade'] = false
+default['chef_client_updater']['debug'] = false
 
 # Hook scripts to run before the client update
 # Platform-specific examples:
@@ -42,6 +50,3 @@ default['chef_client_updater']['post_install_script'] = [
     # 'Start-Service chef-client',
     # 'chef-client --version'
   ]
-
-# Default desired version - should be overridden by wrapper cookbook
-default['chef_client_updater']['desired_version'] = '19.0.8'
