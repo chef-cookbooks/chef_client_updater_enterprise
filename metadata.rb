@@ -3,7 +3,7 @@ maintainer 'The Authors'
 maintainer_email 'you@example.com'
 license 'All Rights Reserved'
 description 'Provides custom resource for upgrading Chef Infra Client in enterprise environments'
-version '0.1.0'
+version '1.0.0'
 chef_version '>= 16.0'
 
 # Supports
