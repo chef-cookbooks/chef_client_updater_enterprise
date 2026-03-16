@@ -8,7 +8,9 @@ bin/*
 .kitchen/
 .kitchen.local.yml
 
-*.lock.json
+# Policyfile lock files (testing artifacts, not committed)
 Policyfile.lock.json
+test/Policyfile.lock.json
+*.lock.json
 
 .DS_Store

@@ -1,0 +1,85 @@
+# Wait for current Chef client process to exit
+$chefPid = <%= @chef_pid %>
+Write-Output "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') - Waiting for Chef client process (PID: $chefPid) to exit before cleanup..." | Out-File -Append "<%= @log_path %>"
+
+$maxWait = 300  # Maximum 5 minutes
+$waited = 0
+while ((Get-Process -Id $chefPid -ErrorAction SilentlyContinue) -and ($waited -lt $maxWait)) {
+  Start-Sleep -Seconds 2
+  $waited += 2
+}
+
+if (Get-Process -Id $chefPid -ErrorAction SilentlyContinue) {
+  Write-Output "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') - WARNING: Chef process still running after $maxWait seconds. Aborting cleanup." | Out-File -Append "<%= @log_path %>"
+  exit 1
+} else {
+  Write-Output "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') - Chef client process has exited. Starting cleanup of old installation..." | Out-File -Append "<%= @log_path %>"
+}
+
+# Additional safety wait
+Start-Sleep -Seconds 5
+
+# Remove old Chef installation directory
+$oldPath = "<%= @old_install_path %>"
+if (Test-Path $oldPath) {
+  Write-Output "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') - Removing old Chef installation at: $oldPath" | Out-File -Append "<%= @log_path %>"
+  try {
+    Remove-Item -Path $oldPath -Recurse -Force -ErrorAction Stop
+    Write-Output "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') - Successfully removed old installation directory" | Out-File -Append "<%= @log_path %>"
+  } catch {
+    Write-Output "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') - ERROR removing directory: $($_.Exception.Message)" | Out-File -Append "<%= @log_path %>"
+    Write-Output "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') - You may need to manually remove: $oldPath" | Out-File -Append "<%= @log_path %>"
+  }
+} else {
+  Write-Output "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') - Old installation directory not found: $oldPath" | Out-File -Append "<%= @log_path %>"
+}
+
+# Uninstall chef package
+Write-Output "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') - Checking for chef MSI package to uninstall..." | Out-File -Append "<%= @log_path %>"
+
+try {
+  $chefPackage = Get-WmiObject -Class Win32_Product | Where-Object { $_.Name -like "*chef*" }
+  if ($chefPackage) {
+    Write-Output "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') - Found chef package: $($chefPackage.Name), uninstalling..." | Out-File -Append "<%= @log_path %>"
+    $uninstallResult = $chefPackage.Uninstall()
+    if ($uninstallResult.ReturnValue -eq 0) {
+      Write-Output "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') - Successfully uninstalled chef package" | Out-File -Append "<%= @log_path %>"
+    } else {
+      Write-Output "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') - WARNING: Failed to uninstall chef package (Return code: $($uninstallResult.ReturnValue))" | Out-File -Append "<%= @log_path %>"
+    }
+  } else {
+    Write-Output "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') - No chef MSI package found" | Out-File -Append "<%= @log_path %>"
+  }
+} catch {
+  Write-Output "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') - ERROR checking for chef package: $($_.Exception.Message)" | Out-File -Append "<%= @log_path %>"
+}
+
+# Clean up scheduled task
+Write-Output "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') - Cleaning up scheduled task" | Out-File -Append "<%= @log_path %>"
+Unregister-ScheduledTask -TaskName "ChefClientCleanup" -Confirm:$false -ErrorAction SilentlyContinue
+
+# Remove C:\opscode\chef\bin\ from system PATH
+Write-Output "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') - Removing C:\opscode\chef\bin\ from system PATH..." | Out-File -Append "<%= @log_path %>"
+
+try {
+  $pathToRemove = "C:\opscode\chef\bin"
+  $systemPath = [Environment]::GetEnvironmentVariable("Path", "Machine")
+  
+  if ($systemPath -like "*$pathToRemove*") {
+    # Split PATH into array, filter out the old Chef path, and rejoin
+    $pathArray = $systemPath.Split(';') | Where-Object { 
+      $_ -ne $pathToRemove -and $_ -ne "$pathToRemove\" 
+    }
+    $newPath = $pathArray -join ';'
+    
+    # Update system PATH
+    [Environment]::SetEnvironmentVariable("Path", $newPath, "Machine")
+    Write-Output "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') - Successfully removed C:\opscode\chef\bin\ from system PATH" | Out-File -Append "<%= @log_path %>"
+  } else {
+    Write-Output "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') - C:\opscode\chef\bin\ not found in system PATH" | Out-File -Append "<%= @log_path %>"
+  }
+} catch {
+  Write-Output "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') - ERROR removing PATH entry: $($_.Exception.Message)" | Out-File -Append "<%= @log_path %>"
+}
+
+Write-Output "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') - Cleanup process completed" | Out-File -Append "<%= @log_path %>"

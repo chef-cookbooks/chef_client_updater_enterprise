@@ -1,0 +1,7 @@
+---
+name: online_upgrade
+title: Online Upgrade Tests
+license: Apache-2.0
+copyright: Copyright 2025, The Authors
+summary: Verify online upgrade with license key
+version: 0.1.0

@@ -26,7 +26,6 @@ property :migrate_download_url, String,
 property :chef_client_download_url, String,
          description: 'Override URL for downloading Chef Infra Client',
          required: false
-         # DEPRECATED: This will be removed in future versions. Use version instead.
 
 property :license_key, String,
          description: 'License key for Chef Infra Client',
@@ -37,8 +36,8 @@ property :license_server, String,
          description: 'License server URL',
          default: 'https://services.chef.io'
 
-property :preserve, [true, false],
-         description: 'Whether to preserve existing configuration',
+property :preserve_omnibus, [true, false],
+         description: 'Whether to preserve existing omnibus installation',
          default: false
 
 property :symlink, [true, false],
@@ -105,15 +104,15 @@ action_class do
 
   # Helper method to validate required properties
   def validate_properties!
-    if new_resource.mode == 'online' && new_resource.migrate_download_url.nil?
+    if new_resource.mode == 'online' && new_resource.migrate_download_url.nil? && new_resource.license_key.nil?
       raise Chef::Exceptions::ValidationFailed,
-            "migrate_download_url is required when mode is 'online'"
+            "Either migrate_download_url or license_key is required when mode is 'online'"
     end
-    
+
     # Ensure either version or chef_client_download_url is provided
     if new_resource.version.nil? && new_resource.chef_client_download_url.nil?
       raise Chef::Exceptions::ValidationFailed,
-            "Either version or chef_client_download_url must be provided"
+            'Either version or chef_client_download_url must be provided'
     end
   end
 
@@ -160,18 +159,65 @@ action_class do
     end
   end
 
+  # Helper method to resolve target Chef Infra Client version
+  # Supports explicit version values and the special 'latest' value
+  def resolved_target_version
+    requested_version = new_resource.version.to_s.strip
+
+    return requested_version unless requested_version.casecmp('latest').zero?
+
+    unless new_resource.license_key
+      raise Chef::Exceptions::ValidationFailed,
+            "license_key is required when version is set to 'latest'"
+    end
+
+    Chef::Log.info("Version is set to 'latest'. Fetching latest version from chef-ice API")
+    latest_version = ChefClientUpdaterEnterprise::ChefIceHelper.fetch_latest_version(new_resource.license_key)
+    Chef::Log.info("Resolved latest Chef Infra Client version: #{latest_version}")
+
+    latest_version
+  end
+
+  # Helper method to get migrate-ice download URL
+  def get_migrate_download_url
+    # If user provided a URL, use it
+    return new_resource.migrate_download_url if new_resource.migrate_download_url
+
+    # Otherwise, fetch from API using license key
+    unless new_resource.license_key
+      raise Chef::Exceptions::ValidationFailed,
+            'Either migrate_download_url or license_key must be provided to download migrate-ice'
+    end
+
+    Chef::Log.info('Fetching migrate-ice download URL from API')
+
+    # Fetch latest version
+    migrate_version = ChefClientUpdaterEnterprise::MigrateIceHelper.fetch_latest_version(new_resource.license_key)
+    Chef::Log.info("Latest migrate-ice version: #{migrate_version}")
+
+    # Get download info for all platforms
+    download_info = ChefClientUpdaterEnterprise::MigrateIceHelper.get_all_platform_urls(migrate_version, new_resource.license_key)
+
+    # Select based on platform
+    if platform?('windows')
+      download_info[:windows]['url']
+    else
+      download_info[:linux]['url']
+    end
+  end
+
   # Helper method to get platform-specific file paths and extensions
   def platform_specific_paths
     if platform?('windows')
       {
-        archive_extension: '.tgz',
-        executable_name: 'chef-migrate.exe',
+        archive_extension: '.zip',
+        executable_name: 'migrate-ice.exe',
         cache_path: Chef::Config[:file_cache_path].tr('/', '\\'),
       }
     else
       {
-        archive_extension: '.tgz',
-        executable_name: 'chef-migrate',
+        archive_extension: '.tar',
+        executable_name: 'migrate-ice',
         cache_path: Chef::Config[:file_cache_path],
       }
     end
@@ -179,7 +225,7 @@ action_class do
 
   # Helper method to get archive file name
   def archive_filename
-    "migrate-tool#{platform_specific_paths[:archive_extension]}"
+    "migrate-ice#{platform_specific_paths[:archive_extension]}"
   end
 
   # Helper method to get migrate executable path
@@ -191,14 +237,94 @@ action_class do
   def migrate_tool_exists?
     ::File.exist?(migrate_executable_path)
   end
+
+  # Helper method to schedule deferred cleanup for Linux
+  def create_deferred_cleanup_linux(script_path)
+    # Skip cleanup if preserve_omnibus is true
+    if new_resource.preserve_omnibus
+      Chef::Log.info('preserve_omnibus is true, skipping old installation cleanup')
+      return
+    end
+
+    # Make script executable
+    file script_path do
+      mode '0755'
+      action :create
+    end
+
+    # Try to schedule using 'at' command (most universal across distros)
+    if shell_out('which at').exitstatus.zero?
+      Chef::Log.info('Using at command to schedule cleanup')
+      bash 'schedule-cleanup-with-at' do
+        code <<~BASH
+          echo "bash #{script_path}" | at now + 1 minute 2>&1 | tee -a #{::File.join(Chef::Config[:file_cache_path], 'chef-cleanup.log')}
+        BASH
+        action :run
+      end
+    # Fallback: Use systemd-run if available
+    elsif shell_out('which systemd-run').exitstatus.zero?
+      Chef::Log.info('Using systemd-run to schedule cleanup')
+      bash 'schedule-cleanup-with-systemd' do
+        code "systemd-run --on-active=60s --unit=chef-client-cleanup bash #{script_path}"
+        action :run
+      end
+    # Final fallback: Background process with nohup
+    else
+      Chef::Log.info('Using background process to schedule cleanup')
+      bash 'schedule-cleanup-with-nohup' do
+        code "nohup bash #{script_path} > /dev/null 2>&1 &"
+        action :run
+      end
+    end
+
+    Chef::Log.info('Old Chef installation cleanup has been scheduled to run after this Chef run completes.')
+    Chef::Log.info("Monitor cleanup progress in: #{::File.join(Chef::Config[:file_cache_path], 'chef-cleanup.log')}")
+  end
+
+  # Helper method to create scheduled task for deferred cleanup
+  def create_deferred_cleanup_windows(script_path)
+    # Skip cleanup if preserve_omnibus is true
+    if new_resource.preserve_omnibus
+      Chef::Log.info('preserve_omnibus is true, skipping old installation cleanup')
+      return
+    end
+
+    task_name = 'ChefClientCleanup'
+
+    # Remove existing task if present (ignore errors if task doesn't exist)
+    powershell_script 'remove-existing-cleanup-task' do
+      code "Unregister-ScheduledTask -TaskName '#{task_name}' -Confirm:$false -ErrorAction SilentlyContinue; exit 0"
+      action :run
+    end
+
+    # Create new scheduled task that runs immediately
+    powershell_script 'create-deferred-cleanup-task' do
+      code <<~POWERSHELL
+        $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-ExecutionPolicy Bypass -NoProfile -File "#{script_path}"'
+        $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddSeconds(5)
+        $principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
+        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+
+        Register-ScheduledTask -TaskName '#{task_name}' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+
+        Write-Output "Scheduled task '#{task_name}' created successfully"
+      POWERSHELL
+      action :run
+    end
+
+    Chef::Log.info('Old Chef installation cleanup has been scheduled to run after this Chef run completes.')
+    Chef::Log.info("Cleanup will execute via scheduled task '#{task_name}' after the current Chef process exits.")
+    Chef::Log.info("Monitor cleanup progress in: #{::File.join(Chef::Config[:file_cache_path], 'chef-cleanup.log')}")
+  end
 end
 
 action :upgrade do
   # Validate required properties
   validate_properties!
 
-  # Parse desired version
-  target_version = Gem::Version.new(new_resource.version)
+  # Resolve and parse desired version
+  resolved_version = resolved_target_version
+  target_version = Gem::Version.new(resolved_version)
 
   # First check: Ensure desired version is 19.0.0 or above
   if target_version < Gem::Version.new('19.0.0')
@@ -220,24 +346,24 @@ action :upgrade do
   converge_by("upgrading Chef Infra Client from #{current_chef_version} to #{target_version}") do
     run_pre_install_hooks
 
-    # Download migrate tool
+    # Get migrate-ice download URL
+    migrate_url = get_migrate_download_url
+    Chef::Log.info("Migrate-ice download URL: #{migrate_url}")
+
+    # Download migrate-ice
     remote_file "#{Chef::Config[:file_cache_path]}/#{archive_filename}" do
-      source new_resource.migrate_download_url
-      action :create_if_missing
-      not_if { new_resource.migrate_download_url.nil? || new_resource.migrate_download_url.empty? }
+      source migrate_url
     end
 
-    # Extract the migrate tool using the archive_file resource
-    archive_file 'extract-migrate-tool' do
+    # Extract the migrate-ice using the archive_file resource
+    archive_file 'extract-migrate-ice' do
       path "#{Chef::Config[:file_cache_path]}/#{archive_filename}"
       destination Chef::Config[:file_cache_path]
       overwrite true
       action :extract
-      not_if { migrate_tool_exists? }
-      not_if { new_resource.migrate_download_url.nil? || new_resource.migrate_download_url.empty? }
     end
 
-    # Make migrate tool executable (Unix/Linux only)
+    # Make migrate-ice executable (Unix/Linux only)
     file migrate_executable_path do
       mode '0755'
       action :touch
@@ -248,21 +374,25 @@ action :upgrade do
     # Build the command with conditional parameters
     migrate_command = []
 
-    # Use proper executable path with quotes for Windows
-    executable_path = platform?('windows') ? "\"#{migrate_executable_path}\"" : migrate_executable_path
-    migrate_command << "#{executable_path} apply #{new_resource.mode}"
+    # Use proper executable path - PowerShell requires & operator for quoted paths
+    migrate_command << if platform?('windows')
+                         "& \"#{migrate_executable_path}\" apply #{new_resource.mode}"
+                       else
+                         "#{migrate_executable_path} apply #{new_resource.mode}"
+                       end
 
     # Add optional parameters only if they are provided
-    # Prefer --chef-version (new approach) over --download-url (legacy/deprecated)
     if new_resource.version
-      migrate_command << "--chef-version #{new_resource.version}"
+      migrate_command << "--chef-version #{resolved_version}"
+      migrate_command << "--license-key #{new_resource.license_key}" if new_resource.license_key
+      migrate_command << "--license-server #{new_resource.license_server}" if new_resource.license_server != 'https://services.chef.io'
     elsif new_resource.chef_client_download_url
-      # DEPRECATED: This will be removed in future versions
       migrate_command << "--download-url \"#{new_resource.chef_client_download_url}\""
     end
-    migrate_command << "--license-key #{new_resource.license_key}" if new_resource.license_key
-    migrate_command << "--license-server #{new_resource.license_server}" if new_resource.license_server != 'https://services.chef.io'
-    migrate_command << "--preserve-omnibus=#{new_resource.preserve}"
+
+    # Always preserve the old installation during migration to avoid file lock issues
+    # The cleanup will be handled separately based on the preserve_omnibus attribute
+    migrate_command << '--preserve-omnibus=true'
     migrate_command << "--symlink=#{new_resource.symlink}"
 
     # Skip Unix-specific options on Windows
@@ -274,28 +404,94 @@ action :upgrade do
 
     migrate_command << "--process-config #{new_resource.process_config}"
     migrate_command << "--habitat-upgrade=#{new_resource.habitat_upgrade}"
-    migrate_command << "--debug" if new_resource.debug
+    migrate_command << '--debug' if new_resource.debug
 
     # Log the complete migrate command for debugging
     Chef::Log.info("Executing migrate command: #{migrate_command.join(' ')}")
 
+    # Log cleanup behavior based on preserve_omnibus setting
+    if new_resource.preserve_omnibus
+      Chef::Log.info('The old installation directory will be preserved (preserve_omnibus=true)')
+    else
+      Chef::Log.info('The old installation will be cleaned up after this Chef run completes')
+    end
+
     # Run migrate tool using platform-appropriate command
     if platform?('windows')
-      powershell_script 'run-migrate-tool' do
+      Chef::Log.info('Running Chef Infra Client upgrade on Windows with preserve-omnibus enabled')
+
+      # Run migrate-ice with preserve-omnibus=true to avoid DLL lock issues during upgrade
+      # If this resource fails (non-zero exit code), Chef will stop execution automatically
+      # and the cleanup resources below will never execute, preserving /opscode
+      powershell_script 'run-migrate-ice' do
         code migrate_command.join(' ')
         action :run
-        live_stream true
-        returns [0]
-        only_if { migrate_tool_exists? }
       end
+
+      Chef::Log.info('migrate-ice completed successfully')
+
+      # Schedule deferred cleanup of old installation directory (only if migration succeeded)
+      Chef::Log.info('Scheduling cleanup of old Chef installation directory (C:\\opscode)')
+
+      # Create the PowerShell cleanup script from template
+      script_path = ::File.join(Chef::Config[:file_cache_path], 'chef-cleanup-deferred.ps1')
+
+      template script_path do
+        source 'chef-cleanup-windows.ps1.erb'
+        cookbook 'chef_client_updater_enterprise'
+        variables(
+          chef_pid: Process.pid,
+          log_path: ::File.join(Chef::Config[:file_cache_path], 'chef-cleanup.log').tr('/', '\\'),
+          old_install_path: 'C:\\opscode'
+        )
+        action :create
+      end
+
+      # Create scheduled task for deferred cleanup
+      create_deferred_cleanup_windows(script_path)
+
     else
-      bash 'run-migrate-tool' do
+      Chef::Log.info('Running Chef Infra Client upgrade on Linux with preserve-omnibus enabled')
+
+      # Run migrate-ice with preserve-omnibus=true to avoid file lock issues during upgrade
+      # If this resource fails (non-zero exit code), Chef will stop execution automatically
+      # and the cleanup resources below will never execute, preserving /opt/chef
+      bash 'run-migrate-ice' do
         code migrate_command.join(' ')
         action :run
         live_stream true
-        returns [0]
-        only_if { migrate_tool_exists? }
       end
+
+      Chef::Log.info('migrate-ice completed successfully')
+
+      # Schedule deferred cleanup of old installation directory (only if migration succeeded)
+      Chef::Log.info('Scheduling cleanup of old Chef installation directory (/opt/chef)')
+
+      # Create the bash cleanup script from template
+      script_path = ::File.join(Chef::Config[:file_cache_path], 'chef-cleanup-deferred.sh')
+
+      template script_path do
+        source 'chef-cleanup-linux.sh.erb'
+        cookbook 'chef_client_updater_enterprise'
+        mode '0755'
+        variables(
+          chef_pid: Process.pid,
+          log_path: ::File.join(Chef::Config[:file_cache_path], 'chef-cleanup.log'),
+          old_install_path: '/opt/chef'
+        )
+        action :create
+      end
+
+      # Schedule deferred cleanup
+      create_deferred_cleanup_linux(script_path)
+
+    end
+
+    Chef::Log.info('Chef Infra Client upgrade completed successfully!')
+    if new_resource.preserve_omnibus
+      Chef::Log.info('Old installation directory has been preserved (preserve_omnibus=true).')
+    else
+      Chef::Log.info('Old installation directory will be removed after Chef exits.')
     end
 
     # Run post-install hooks

@@ -1,0 +1,7 @@
+---
+name: preserve_omnibus
+title: Preserve Omnibus Tests
+license: Apache-2.0
+copyright: Copyright 2025, The Authors
+summary: Verify upgrade with omnibus preservation
+version: 0.1.0
