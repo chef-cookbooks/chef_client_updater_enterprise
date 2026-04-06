@@ -10,7 +10,6 @@ bin/*
 
 # Policyfile lock files (testing artifacts, not committed)
 Policyfile.lock.json
-test/Policyfile.lock.json
 *.lock.json
 
 .DS_Store

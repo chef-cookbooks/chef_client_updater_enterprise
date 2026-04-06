@@ -12,7 +12,8 @@ unified_mode true
 # Resource properties with defaults and validation
 property :version, String,
          description: 'The target version of Chef Infra Client to upgrade to (e.g., 19.1.150)',
-         required: true
+         default: 'latest',
+         required: false
 
 property :mode, String,
          description: 'Installation mode for the upgrade',
@@ -35,10 +36,6 @@ property :license_key, String,
 property :license_server, String,
          description: 'License server URL',
          default: 'https://services.chef.io'
-
-property :preserve_omnibus, [true, false],
-         description: 'Whether to preserve existing omnibus installation',
-         default: false
 
 property :symlink, [true, false],
          description: 'Whether to create symlinks',
@@ -237,85 +234,6 @@ action_class do
   def migrate_tool_exists?
     ::File.exist?(migrate_executable_path)
   end
-
-  # Helper method to schedule deferred cleanup for Linux
-  def create_deferred_cleanup_linux(script_path)
-    # Skip cleanup if preserve_omnibus is true
-    if new_resource.preserve_omnibus
-      Chef::Log.info('preserve_omnibus is true, skipping old installation cleanup')
-      return
-    end
-
-    # Make script executable
-    file script_path do
-      mode '0755'
-      action :create
-    end
-
-    # Try to schedule using 'at' command (most universal across distros)
-    if shell_out('which at').exitstatus.zero?
-      Chef::Log.info('Using at command to schedule cleanup')
-      bash 'schedule-cleanup-with-at' do
-        code <<~BASH
-          echo "bash #{script_path}" | at now + 1 minute 2>&1 | tee -a #{::File.join(Chef::Config[:file_cache_path], 'chef-cleanup.log')}
-        BASH
-        action :run
-      end
-    # Fallback: Use systemd-run if available
-    elsif shell_out('which systemd-run').exitstatus.zero?
-      Chef::Log.info('Using systemd-run to schedule cleanup')
-      bash 'schedule-cleanup-with-systemd' do
-        code "systemd-run --on-active=60s --unit=chef-client-cleanup bash #{script_path}"
-        action :run
-      end
-    # Final fallback: Background process with nohup
-    else
-      Chef::Log.info('Using background process to schedule cleanup')
-      bash 'schedule-cleanup-with-nohup' do
-        code "nohup bash #{script_path} > /dev/null 2>&1 &"
-        action :run
-      end
-    end
-
-    Chef::Log.info('Old Chef installation cleanup has been scheduled to run after this Chef run completes.')
-    Chef::Log.info("Monitor cleanup progress in: #{::File.join(Chef::Config[:file_cache_path], 'chef-cleanup.log')}")
-  end
-
-  # Helper method to create scheduled task for deferred cleanup
-  def create_deferred_cleanup_windows(script_path)
-    # Skip cleanup if preserve_omnibus is true
-    if new_resource.preserve_omnibus
-      Chef::Log.info('preserve_omnibus is true, skipping old installation cleanup')
-      return
-    end
-
-    task_name = 'ChefClientCleanup'
-
-    # Remove existing task if present (ignore errors if task doesn't exist)
-    powershell_script 'remove-existing-cleanup-task' do
-      code "Unregister-ScheduledTask -TaskName '#{task_name}' -Confirm:$false -ErrorAction SilentlyContinue; exit 0"
-      action :run
-    end
-
-    # Create new scheduled task that runs immediately
-    powershell_script 'create-deferred-cleanup-task' do
-      code <<~POWERSHELL
-        $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-ExecutionPolicy Bypass -NoProfile -File "#{script_path}"'
-        $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddSeconds(5)
-        $principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
-        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
-
-        Register-ScheduledTask -TaskName '#{task_name}' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
-
-        Write-Output "Scheduled task '#{task_name}' created successfully"
-      POWERSHELL
-      action :run
-    end
-
-    Chef::Log.info('Old Chef installation cleanup has been scheduled to run after this Chef run completes.')
-    Chef::Log.info("Cleanup will execute via scheduled task '#{task_name}' after the current Chef process exits.")
-    Chef::Log.info("Monitor cleanup progress in: #{::File.join(Chef::Config[:file_cache_path], 'chef-cleanup.log')}")
-  end
 end
 
 action :upgrade do
@@ -391,7 +309,7 @@ action :upgrade do
     end
 
     # Always preserve the old installation during migration to avoid file lock issues
-    # The cleanup will be handled separately based on the preserve_omnibus attribute
+    # Use the separate 'cleanup_omnibus_chef_client' resource after upgrade if you want to remove the old installation
     migrate_command << '--preserve-omnibus=true'
     migrate_command << "--symlink=#{new_resource.symlink}"
 
@@ -408,91 +326,33 @@ action :upgrade do
 
     # Log the complete migrate command for debugging
     Chef::Log.info("Executing migrate command: #{migrate_command.join(' ')}")
-
-    # Log cleanup behavior based on preserve_omnibus setting
-    if new_resource.preserve_omnibus
-      Chef::Log.info('The old installation directory will be preserved (preserve_omnibus=true)')
-    else
-      Chef::Log.info('The old installation will be cleaned up after this Chef run completes')
-    end
+    Chef::Log.info('The old omnibus installation will be preserved. Use the cleanup_omnibus_chef_client resource to remove it after verifying the upgrade.')
 
     # Run migrate tool using platform-appropriate command
     if platform?('windows')
       Chef::Log.info('Running Chef Infra Client upgrade on Windows with preserve-omnibus enabled')
 
       # Run migrate-ice with preserve-omnibus=true to avoid DLL lock issues during upgrade
-      # If this resource fails (non-zero exit code), Chef will stop execution automatically
-      # and the cleanup resources below will never execute, preserving /opscode
       powershell_script 'run-migrate-ice' do
         code migrate_command.join(' ')
         action :run
       end
 
-      Chef::Log.info('migrate-ice completed successfully')
-
-      # Schedule deferred cleanup of old installation directory (only if migration succeeded)
-      Chef::Log.info('Scheduling cleanup of old Chef installation directory (C:\\opscode)')
-
-      # Create the PowerShell cleanup script from template
-      script_path = ::File.join(Chef::Config[:file_cache_path], 'chef-cleanup-deferred.ps1')
-
-      template script_path do
-        source 'chef-cleanup-windows.ps1.erb'
-        cookbook 'chef_client_updater_enterprise'
-        variables(
-          chef_pid: Process.pid,
-          log_path: ::File.join(Chef::Config[:file_cache_path], 'chef-cleanup.log').tr('/', '\\'),
-          old_install_path: 'C:\\opscode'
-        )
-        action :create
-      end
-
-      # Create scheduled task for deferred cleanup
-      create_deferred_cleanup_windows(script_path)
-
     else
       Chef::Log.info('Running Chef Infra Client upgrade on Linux with preserve-omnibus enabled')
 
       # Run migrate-ice with preserve-omnibus=true to avoid file lock issues during upgrade
-      # If this resource fails (non-zero exit code), Chef will stop execution automatically
-      # and the cleanup resources below will never execute, preserving /opt/chef
       bash 'run-migrate-ice' do
         code migrate_command.join(' ')
         action :run
         live_stream true
       end
 
-      Chef::Log.info('migrate-ice completed successfully')
-
-      # Schedule deferred cleanup of old installation directory (only if migration succeeded)
-      Chef::Log.info('Scheduling cleanup of old Chef installation directory (/opt/chef)')
-
-      # Create the bash cleanup script from template
-      script_path = ::File.join(Chef::Config[:file_cache_path], 'chef-cleanup-deferred.sh')
-
-      template script_path do
-        source 'chef-cleanup-linux.sh.erb'
-        cookbook 'chef_client_updater_enterprise'
-        mode '0755'
-        variables(
-          chef_pid: Process.pid,
-          log_path: ::File.join(Chef::Config[:file_cache_path], 'chef-cleanup.log'),
-          old_install_path: '/opt/chef'
-        )
-        action :create
-      end
-
-      # Schedule deferred cleanup
-      create_deferred_cleanup_linux(script_path)
-
     end
+    Chef::Log.info('migrate-ice completed successfully')
 
     Chef::Log.info('Chef Infra Client upgrade completed successfully!')
-    if new_resource.preserve_omnibus
-      Chef::Log.info('Old installation directory has been preserved (preserve_omnibus=true).')
-    else
-      Chef::Log.info('Old installation directory will be removed after Chef exits.')
-    end
+    Chef::Log.info('Old omnibus installation has been preserved. Use the cleanup_omnibus_chef_client resource to remove it after verifying the upgrade.')
 
     # Run post-install hooks
     run_post_install_hooks

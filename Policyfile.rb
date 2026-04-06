@@ -9,7 +9,7 @@ default_source :supermarket
 run_list 'test::default'
 
 # Include the test fixtures cookbook which has recipes demonstrating resource usage
-cookbook 'test', path: 'fixtures/cookbooks/test'
+cookbook 'test', path: 'test/fixtures/cookbooks/test'
 
-# Include the main cookbook (parent directory since we're in test/)
-cookbook 'chef_client_updater_enterprise', path: '..'
+# Include the main cookbook
+cookbook 'chef_client_updater_enterprise', path: '.'

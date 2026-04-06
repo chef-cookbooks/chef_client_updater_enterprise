@@ -1,6 +1,7 @@
 require 'net/http'
 require 'json'
 require 'uri'
+require 'rbconfig'
 
 module ChefClientUpdaterEnterprise
   module MigrateIceHelper
@@ -42,6 +43,14 @@ module ChefClientUpdaterEnterprise
       JSON.parse(response.body)
     end
 
+    # Returns the Linux CPU architecture string used by the migrate-ice download API.
+    # On ARM64 hosts (e.g. Apple Silicon running linux/arm64 containers) this returns
+    # 'aarch64'; on x86_64 it returns 'x86_64'. Falls back to x86_64 for unknown archs.
+    def self.linux_arch
+      cpu = RbConfig::CONFIG['host_cpu']
+      cpu =~ /aarch64|arm64/ ? 'aarch64' : 'x86_64'
+    end
+
     # Detects the current platform and returns the appropriate download URL
     # @param download_info [Hash] The parsed JSON response from fetch_download_info
     # @return [Hash] Hash containing :url, :sha256, :sha1, :version, :platform, and :package_type
@@ -62,8 +71,10 @@ module ChefClientUpdaterEnterprise
           package_type: 'zip',
         }
       else
-        # Linux/Unix platform
-        linux_info = download_info.dig('linux', 'x86_64', 'tar')
+        # Linux/Unix platform — prefer native arch, fall back to x86_64
+        arch = linux_arch
+        linux_info = download_info.dig('linux', arch, 'tar')
+        linux_info ||= download_info.dig('linux', 'x86_64', 'tar')
         unless linux_info
           raise 'Linux download information not found in response'
         end
@@ -119,8 +130,9 @@ module ChefClientUpdaterEnterprise
     def self.get_all_platform_urls(version, license_id)
       download_info = fetch_download_info(version, license_id)
 
+      arch = linux_arch
       {
-        linux: download_info.dig('linux', 'x86_64', 'tar'),
+        linux: download_info.dig('linux', arch, 'tar') || download_info.dig('linux', 'x86_64', 'tar'),
         windows: download_info.dig('windows', 'x86_64', 'zip'),
       }
     end

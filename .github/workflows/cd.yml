@@ -1,0 +1,11 @@
+---
+name: cd
+
+"on":
+  push:
+    branches: [main]
+
+jobs:
+  supermarket:
+    uses: chef/github-workflows/.github/workflows/cookbook_supermarket.yml@main
+    secrets: inherit

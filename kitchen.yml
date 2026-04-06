@@ -1,8 +1,22 @@
 ---
+# Containers run as linux/amd64 because migrate-ice only ships x86_64 Linux binaries.
+# Environment variables GOGC=off and GODEBUG=madvdontneed=1 prevent Go runtime heap
+# corruption panics under QEMU/Rosetta2 emulation on Apple Silicon (see driver env below).
+
 driver:
   name: dokken
   privileged: true
   chef_version: <%= ENV['CHEF_VERSION'] || '18' %>
+  platform: linux/amd64
+  env:
+    # GOGC=off prevents Go garbage collection heap corruption under QEMU/Rosetta2 emulation.
+    # Disables GC entirely for the lifetime of the migrate-ice process, eliminating
+    # "marked free object in span" crashes. Safe for short-lived processes.
+    - GOGC=off
+    # MADV_DONTNEED prevents Go 1.21+ heap corruption in containers.
+    # Go 1.21+ defaults to MADV_FREE which can cause "marked free object in span"
+    # panics when container kernels reclaim and reuse pages still referenced by the runtime.
+    - GODEBUG=madvdontneed=1
 
 transport:
   name: dokken
@@ -11,8 +25,9 @@ provisioner:
   name: dokken
   chef_license: accept-no-persist
   deprecations_as_errors: true
-  # Policyfile is only for Test Kitchen - not part of the resource library itself
-  policyfile: test/Policyfile.rb
+  log_level: :info
+  # Policyfile for Test Kitchen dependency management
+  policyfile: Policyfile.rb
   policy_group: local
   always_update_cookbooks: true
 
@@ -24,57 +39,61 @@ platforms:
     driver:
       image: dokken/almalinux-9
       pid_one_command: /usr/lib/systemd/systemd
+      platform: linux/amd64
 
-  # - name: amazonlinux-2023
-  #   driver:
-  #     image: dokken/amazonlinux-2023
-  #     pid_one_command: /usr/lib/systemd/systemd
+  - name: amazonlinux-2023
+    driver:
+      image: dokken/amazonlinux-2023
+      platform: linux/amd64
+      pid_one_command: /usr/lib/systemd/systemd
 
-  # - name: centos-stream-9
-  #   driver:
-  #     image: dokken/centos-stream-9
-  #     pid_one_command: /usr/lib/systemd/systemd
+  - name: centos-stream-9
+    driver:
+      image: dokken/centos-stream-9
+      pid_one_command: /usr/lib/systemd/systemd
 
-  # - name: debian-12
-  #   driver:
-  #     image: dokken/debian-12
-  #     pid_one_command: /bin/systemd
-  #     intermediate_instructions:
-  #       - RUN /usr/bin/apt-get update
+  - name: debian-12
+    driver:
+      image: dokken/debian-12
+      pid_one_command: /bin/systemd
+      intermediate_instructions:
+        - RUN /usr/bin/apt-get update
 
-  # - name: fedora-latest
-  #   driver:
-  #     image: dokken/fedora-latest
-  #     pid_one_command: /usr/lib/systemd/systemd
+  - name: fedora-latest
+    driver:
+      image: dokken/fedora-latest
+      pid_one_command: /usr/lib/systemd/systemd
 
-  # - name: opensuse-leap-15
-  #   driver:
-  #     image: dokken/opensuse-leap-15
-  #     pid_one_command: /usr/lib/systemd/systemd
+  - name: opensuse-leap-15
+    driver:
+      image: dokken/opensuse-leap-15
+      pid_one_command: /usr/lib/systemd/systemd
 
-  # - name: oraclelinux-9
-  #   driver:
-  #     image: dokken/oraclelinux-9
-  #     pid_one_command: /usr/lib/systemd/systemd
+  - name: oraclelinux-9
+    driver:
+      image: dokken/oraclelinux-9
+      pid_one_command: /usr/lib/systemd/systemd
 
-  # - name: rockylinux-9
-  #   driver:
-  #     image: dokken/rockylinux-9
-  #     pid_one_command: /usr/lib/systemd/systemd
+  - name: rockylinux-9
+    driver:
+      image: dokken/rockylinux-9
+      pid_one_command: /usr/lib/systemd/systemd
 
-  # - name: ubuntu-22.04
-  #   driver:
-  #     image: dokken/ubuntu-22.04
-  #     pid_one_command: /bin/systemd
-  #     intermediate_instructions:
-  #       - RUN /usr/bin/apt-get update
+  - name: ubuntu-22.04
+    driver:
+      image: dokken/ubuntu-22.04
+      pid_one_command: /bin/systemd
+      platform: linux/amd64
+      intermediate_instructions:
+        - RUN /usr/bin/apt-get update
 
-  # - name: ubuntu-24.04
-  #   driver:
-  #     image: dokken/ubuntu-24.04
-  #     pid_one_command: /bin/systemd
-  #     intermediate_instructions:
-  #       - RUN /usr/bin/apt-get update
+  - name: ubuntu-24.04
+    driver:
+      image: dokken/ubuntu-24.04
+      pid_one_command: /bin/systemd
+      platform: linux/amd64
+      intermediate_instructions:
+        - RUN /usr/bin/apt-get update
 
 suites:
   # Basic upgrade test
@@ -82,8 +101,8 @@ suites:
     run_list:
       - recipe[test::default]
     attributes:
-      version: "19.1.164"
-      migrate_download_url: "https://chef18-test.s3.ap-south-1.amazonaws.com/migration-ice-1.2.26-Linux-x86_64.tar.gz"
+      version: "19.2.12"
+      # migrate_download_url: "https://chef18-test.s3.ap-south-1.amazonaws.com/migration-ice-1.2.29-Linux-x86_64.tar.gz"
       license_key: "tmns-65560889-4977-46bf-8a29-5ba93f914ba8-3190"
       fstab: "ignore"  # Skip fstab handling in Docker containers
       debug: true
@@ -91,7 +110,7 @@ suites:
       inspec_tests:
         - test/integration/default
       inputs:
-        chef_version: "19.1.164"
+        chef_version: "19.2.12"
         preserve_omnibus: false
 
   # Online upgrade with license key
@@ -99,7 +118,7 @@ suites:
     run_list:
       - recipe[test::online_upgrade]
     attributes:
-      version: "19.1.164"
+      version: "19.2.12"
       license_key: "tmns-65560889-4977-46bf-8a29-5ba93f914ba8-3190"
       fstab: "ignore"  # Skip fstab handling in Docker containers
       debug: true
@@ -107,15 +126,15 @@ suites:
       inspec_tests:
         - test/integration/online_upgrade
       inputs:
-        chef_version: "19.1.164"
+        chef_version: "19.2.12"
 
   # Upgrade with preserve_omnibus enabled
   - name: preserve-omnibus
     run_list:
       - recipe[test::preserve_omnibus]
     attributes:
-      version: "19.1.164"
-      migrate_download_url: "https://chef18-test.s3.ap-south-1.amazonaws.com/migration-ice-1.2.26-Linux-x86_64.tar.gz"
+      version: "19.2.12"
+      # migrate_download_url: "https://chefdownload-commercial.chef.io/current/migrate-ice/download?eol=false&license_id=tmns-65560889-4977-46bf-8a29-5ba93f914ba8-3190&m=x86_64&p=linux&pm=tar&v=1.2.27"
       license_key: "tmns-65560889-4977-46bf-8a29-5ba93f914ba8-3190"
       debug: true
       preserve_omnibus: true
@@ -123,7 +142,7 @@ suites:
       inspec_tests:
         - test/integration/preserve_omnibus
       inputs:
-        chef_version: "19.1.164"
+        chef_version: "19.2.12"
         preserve_omnibus: true
 
   # # Upgrade with pre/post install hooks
@@ -131,12 +150,12 @@ suites:
     run_list:
       - recipe[test::with_hooks]
     attributes:
-      version: "19.1.164"
-      migrate_download_url: "https://chef18-test.s3.ap-south-1.amazonaws.com/migration-ice-1.2.26-Linux-x86_64.tar.gz"
+      version: "19.2.12"
+      # migrate_download_url: "https://chefdownload-commercial.chef.io/current/migrate-ice/download?eol=false&license_id=tmns-65560889-4977-46bf-8a29-5ba93f914ba8-3190&m=x86_64&p=linux&pm=tar&v=1.2.27"
       license_key: "tmns-65560889-4977-46bf-8a29-5ba93f914ba8-3190"
       debug: true
     verifier:
       inspec_tests:
         - test/integration/default
       inputs:
-        chef_version: "19.1.164"
+        chef_version: "19.2.12"

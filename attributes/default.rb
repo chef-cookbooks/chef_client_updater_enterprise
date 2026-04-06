@@ -21,14 +21,12 @@ default['chef_client_updater']['mode'] = 'online'
 # Platform-specific URLs for downloading the migrate-ice tool
 # If not set, will be fetched automatically using license_key from Chef API
 default['chef_client_updater']['migrate_download_url'] = if platform_family?('windows')
-                                                           'https://chef18-test.s3.ap-south-1.amazonaws.com/migration-ice-1.2.26-Windows-x86_64.zip'
+                                                           'MIGRATE_ICE_DOWNLOAD_URL_WINDOWS' # Placeholder URL for Windows migrate-ice binary
                                                          else
-                                                           'https://chef18-test.s3.ap-south-1.amazonaws.com/migration-ice-1.2.26-Linux-x86_64.tar.gz'
+                                                           'MIGRATE_ICE_DOWNLOAD_URL_LINUX' # Placeholder URL for Linux migrate-ice binary
                                                          end
 
-# DEPRECATED: chef_client_download_url will be removed in future versions
-# Use --chef-version flag instead (see 'version' attribute below)
-# Only set this if you have a custom/private repository. Otherwise, leave as nil.
+# Only set this if you have a airgapped environment. Otherwise, leave as nil.
 default['chef_client_updater']['chef_client_download_url'] = nil
 
 # --chef-version <VERSION>
@@ -44,7 +42,7 @@ default['chef_client_updater']['version'] = 'latest'
 
 # --license-key <key>
 # A Progress Chef License key (required for downloading Chef Infra Client)
-default['chef_client_updater']['license_key'] = 'tmns-65560889-4977-46bf-8a29-5ba93f914ba8-3190'
+default['chef_client_updater']['license_key'] = 'LICENSE_KEY_PLACEHOLDER' # Replace with actual license key or set to nil if not used
 
 # --license-server <URL>
 # URL of the private or public Chef licensing service (optional)

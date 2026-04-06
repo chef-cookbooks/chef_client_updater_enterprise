@@ -17,16 +17,16 @@ chef_client_updater_enterprise 'upgrade_with_hooks' do
   migrate_download_url node['migrate_download_url'] if node['migrate_download_url']
   preserve_omnibus false
   debug true
-  
+
   pre_install_script [
     'echo "Starting Chef Client upgrade process..."',
     'chef-client --version',
   ]
-  
+
   post_install_script [
     'echo "Chef Client upgrade completed successfully"',
     'chef-client --version',
   ]
-  
+
   action :upgrade
 end
