@@ -24,8 +24,9 @@ jobs:
         suite:
           - default
           - online-upgrade
-          - preserve-omnibus
           - with-hooks
+          - cleanup
+          - airgap
     steps:
       - name: Check out code
         uses: actions/checkout@v4

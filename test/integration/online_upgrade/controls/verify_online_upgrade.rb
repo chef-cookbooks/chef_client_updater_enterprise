@@ -1,4 +1,4 @@
-chef_version = input('chef_version', description: 'Target Chef Infra Client version', value: '19.1.164')
+_chef_version = input('chef_version', description: 'Target Chef Infra Client version', value: '19.1.164')
 
 # NOTE: Online upgrade mode testing in Dokken/Docker environments
 # This verifies the online upgrade logic executes without errors

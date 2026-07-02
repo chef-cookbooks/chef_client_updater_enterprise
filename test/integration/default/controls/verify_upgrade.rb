@@ -1,4 +1,4 @@
-chef_version = input('chef_version', description: 'Target Chef Infra Client version', value: '19.1.164')
+_chef_version = input('chef_version', description: 'Target Chef Infra Client version', value: '19.1.164')
 
 # NOTE: These tests verify the chef_client_updater_enterprise resource logic
 # in a Dokken/Docker environment. Full Chef client upgrade cannot be tested

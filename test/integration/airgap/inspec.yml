@@ -1,0 +1,7 @@
+---
+name: airgap
+title: Chef Client Updater Enterprise Airgap Installation Tests
+license: Apache-2.0
+copyright: Copyright 2025, The Authors
+summary: Verify Chef Infra Client airgap/offline upgrade functionality using download_url_override
+version: 0.1.0

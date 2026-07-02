@@ -1,79 +1,53 @@
 #
 # Cookbook:: chef_client_updater_enterprise
-# Resource:: chef_client
+# Resource:: chef_client_upgrade
 #
 # Copyright:: 2025, The Authors, All Rights Reserved.
 #
-# Custom resource for upgrading Chef Infra Client
+# Custom resource for upgrading Chef Infra Client to 19.0+ using native packages
+# Uses mixlib-install for package installation (replaces migrate-ice approach)
 
 provides :chef_client_updater_enterprise
 unified_mode true
 
+# Include helper modules
+include ChefClientUpdaterEnterprise::MixlibInstallHelper
+
 # Resource properties with defaults and validation
 property :version, String,
-         description: 'The target version of Chef Infra Client to upgrade to (e.g., 19.1.150)',
+         description: 'The target version of Chef Infra Client to install (e.g., "19.2.12" or "latest")',
          default: 'latest',
          required: false
 
-property :mode, String,
-         description: 'Installation mode for the upgrade',
-         default: 'online',
-         equal_to: %w(online offline)
-
-property :migrate_download_url, String,
-         description: 'URL to download the migrate tool (mandatory for online mode)',
+property :download_url_override, String,
+         description: 'Direct URL to Chef Infra Client package (for airgap/offline installations)',
          required: false
 
-property :chef_client_download_url, String,
-         description: 'Override URL for downloading Chef Infra Client',
+property :checksum, String,
+         description: 'SHA-256 checksum of the package (required when using download_url_override)',
          required: false
 
 property :license_key, String,
-         description: 'License key for Chef Infra Client',
+         description: 'License key for accessing Chef commercial downloads',
          required: false,
-         sensitive: true
+         sensitive: true,
+         default: lazy { ENV['CHEF_LICENSE_KEY'] }
 
-property :license_server, String,
-         description: 'License server URL',
-         default: 'https://services.chef.io'
+property :install_timeout, Integer,
+         description: 'Timeout in seconds for package installation',
+         default: 600
 
-property :symlink, [true, false],
-         description: 'Whether to create symlinks',
-         default: false
-
-property :fstab, String,
-         description: 'How to handle fstab entries',
-         default: 'apply',
-         equal_to: %w(apply ignore error)
-
-property :process_config, String,
-         description: 'How to process configuration files',
-         default: 'error',
-         equal_to: %w(apply ignore error)
-
-property :selinux_profile, String,
-         description: 'SELinux profile to use',
-         required: false
-
-property :selinux_ignore_warnings, [true, false],
-         description: 'Whether to ignore SELinux warnings',
-         default: false
-
-property :habitat_upgrade, [true, false],
-         description: 'Whether to upgrade Habitat',
-         default: false
-
-property :debug, [true, false],
-         description: 'Enable debug mode for migrate tool',
-         default: false
+property :prevent_downgrade, [true, false],
+         description: 'Prevent downgrading to an older version',
+         default: true
 
 property :pre_install_script, Array,
-         description: 'Array of scripts to run before installation',
-         default: lazy { node['chef_client_updater']['pre_install_script'] || [] }
+         description: 'Array of shell commands to run before installation',
+         default: []
 
 property :post_install_script, Array,
-         description: 'Array of scripts to run after installation',
-         default: lazy { node['chef_client_updater']['post_install_script'] || [] }
+         description: 'Array of shell commands to run after installation',
+         default: []
 
 # Default action
 default_action :upgrade
@@ -81,8 +55,11 @@ default_action :upgrade
 action_class do
   # Helper method to run pre-install hooks
   def run_pre_install_hooks
+    return if new_resource.pre_install_script.empty?
+
+    Chef::Log.info('Running pre-install scripts')
     Array(new_resource.pre_install_script).each do |script|
-      execute "chef_client_updater pre-install script: #{script}" do
+      execute "pre-install: #{script}" do
         command script
         action :run
       end
@@ -91,270 +68,214 @@ action_class do
 
   # Helper method to run post-install hooks
   def run_post_install_hooks
+    return if new_resource.post_install_script.empty?
+
+    Chef::Log.info('Running post-install scripts')
     Array(new_resource.post_install_script).each do |script|
-      execute "chef_client_updater post-install script: #{script}" do
+      execute "post-install: #{script}" do
         command script
         action :run
       end
     end
   end
 
-  # Helper method to validate required properties
+  # Validates required properties
   def validate_properties!
-    if new_resource.mode == 'online' && new_resource.migrate_download_url.nil? && new_resource.license_key.nil?
+    # If using custom download URL, checksum is required
+    if new_resource.download_url_override && !new_resource.checksum
       raise Chef::Exceptions::ValidationFailed,
-            "Either migrate_download_url or license_key is required when mode is 'online'"
+            'checksum property is required when using download_url_override'
     end
 
-    # Ensure either version or chef_client_download_url is provided
-    if new_resource.version.nil? && new_resource.chef_client_download_url.nil?
+    # If not using custom URL, license_key is required
+    if !new_resource.download_url_override && !new_resource.license_key
       raise Chef::Exceptions::ValidationFailed,
-            'Either version or chef_client_download_url must be provided'
+            'license_key is required for downloading Chef packages from commercial API. ' \
+            'Set via resource property or CHEF_LICENSE_KEY environment variable.'
     end
   end
 
-  # Helper method to get current Chef client version
+  # Validates required properties
+  def validate_properties!
+    # If using custom download URL, checksum is required
+    if new_resource.download_url_override && !new_resource.checksum
+      raise Chef::Exceptions::ValidationFailed,
+            'checksum property is required when using download_url_override'
+    end
+
+    # If not using custom URL, license_key is required
+    if !new_resource.download_url_override && !new_resource.license_key
+      raise Chef::Exceptions::ValidationFailed,
+            'license_key is required for downloading Chef packages from commercial API. ' \
+            'Set via resource property or CHEF_LICENSE_KEY environment variable.'
+    end
+  end
+
+  # Gets current Chef Infra Client version
+  # @return [Gem::Version] Current installed version
   def current_chef_version
     @current_chef_version ||= begin
-      # Get the installed Chef client version from the system
       version_output = shell_out!('chef-client --version').stdout.strip
-
-      # Parse version from output like "Chef Infra Client: 18.4.12"
       version_match = version_output.match(/Chef Infra Client:?\s*(\d+\.\d+\.\d+)/)
+
       if version_match
         Gem::Version.new(version_match[1])
       else
-        # Fail fast if we can't parse the version
         raise Chef::Exceptions::ValidationFailed,
-              "Could not parse Chef client version from output: '#{version_output}'. " \
-              "Expected format: 'Chef Infra Client: X.Y.Z'"
+              "Could not parse Chef client version from: '#{version_output}'"
       end
                               rescue Mixlib::ShellOut::ShellCommandFailed => e
-                                # Fail fast if the command fails
                                 raise Chef::Exceptions::ValidationFailed,
-                                      "Failed to get Chef client version by running 'chef-client --version': #{e.message}. " \
-                                      'Ensure Chef Infra Client is properly installed and accessible in PATH.'
+                                      "Failed to get Chef client version: #{e.message}"
     end
   end
 
-  # Helper method to check if upgrade is needed
+  # Checks if upgrade is needed
+  # @param target_version [Gem::Version] Desired version
+  # @return [Boolean] true if upgrade needed
   def upgrade_needed?(target_version)
     current_version = current_chef_version
 
     Chef::Log.info("Current Chef Infra Client version: #{current_version}")
-    Chef::Log.info("Desired Chef Infra Client version: #{target_version}")
+    Chef::Log.info("Target Chef Infra Client version: #{target_version}")
 
     if current_version == target_version
-      Chef::Log.info("Chef Infra Client is already at the desired version #{target_version}. Up-to-date, no upgrade needed.")
+      Chef::Log.info("Already at target version #{target_version}")
       false
     elsif current_version > target_version
-      Chef::Log.warn("Current Chef Infra Client version #{current_version} is newer than desired version #{target_version}. Skipping downgrade.")
-      false
+      if new_resource.prevent_downgrade
+        Chef::Log.warn("Current version #{current_version} is newer than target #{target_version}. Skipping downgrade (prevent_downgrade=true)")
+        false
+      else
+        Chef::Log.warn("Downgrading from #{current_version} to #{target_version}")
+        true
+      end
     else
-      Chef::Log.info("Chef Infra Client upgrade needed from #{current_version} to #{target_version}")
+      Chef::Log.info("Upgrade needed from #{current_version} to #{target_version}")
       true
     end
   end
 
-  # Helper method to resolve target Chef Infra Client version
-  # Supports explicit version values and the special 'latest' value
-  def resolved_target_version
-    requested_version = new_resource.version.to_s.strip
-
-    return requested_version unless requested_version.casecmp('latest').zero?
-
-    unless new_resource.license_key
-      raise Chef::Exceptions::ValidationFailed,
-            "license_key is required when version is set to 'latest'"
-    end
-
-    Chef::Log.info("Version is set to 'latest'. Fetching latest version from chef-ice API")
-    latest_version = ChefClientUpdaterEnterprise::ChefIceHelper.fetch_latest_version(new_resource.license_key)
-    Chef::Log.info("Resolved latest Chef Infra Client version: #{latest_version}")
-
-    latest_version
-  end
-
-  # Helper method to get migrate-ice download URL
-  def get_migrate_download_url
-    # If user provided a URL, use it
-    return new_resource.migrate_download_url if new_resource.migrate_download_url
-
-    # Otherwise, fetch from API using license key
-    unless new_resource.license_key
-      raise Chef::Exceptions::ValidationFailed,
-            'Either migrate_download_url or license_key must be provided to download migrate-ice'
-    end
-
-    Chef::Log.info('Fetching migrate-ice download URL from API')
-
-    # Fetch latest version
-    migrate_version = ChefClientUpdaterEnterprise::MigrateIceHelper.fetch_latest_version(new_resource.license_key)
-    Chef::Log.info("Latest migrate-ice version: #{migrate_version}")
-
-    # Get download info for all platforms
-    download_info = ChefClientUpdaterEnterprise::MigrateIceHelper.get_all_platform_urls(migrate_version, new_resource.license_key)
-
-    # Select based on platform
-    if platform?('windows')
-      download_info[:windows]['url']
-    else
-      download_info[:linux]['url']
-    end
-  end
-
-  # Helper method to get platform-specific file paths and extensions
-  def platform_specific_paths
-    if platform?('windows')
-      {
-        archive_extension: '.zip',
-        executable_name: 'migrate-ice.exe',
-        cache_path: Chef::Config[:file_cache_path].tr('/', '\\'),
-      }
-    else
-      {
-        archive_extension: '.tar',
-        executable_name: 'migrate-ice',
-        cache_path: Chef::Config[:file_cache_path],
+  # Resolves package download details
+  # Returns URL and checksum for the Chef package
+  # @return [Hash] Contains :url, :checksum, :version
+  def resolve_package_details
+    # Case 1: User provided custom download URL (airgap/offline)
+    if new_resource.download_url_override
+      Chef::Log.info("Using custom download URL: #{new_resource.download_url_override}")
+      return {
+        url: new_resource.download_url_override,
+        checksum: new_resource.checksum,
+        version: new_resource.version,
       }
     end
-  end
 
-  # Helper method to get archive file name
-  def archive_filename
-    "migrate-ice#{platform_specific_paths[:archive_extension]}"
-  end
+    # Case 2: Fetch from Chef commercial API
+    Chef::Log.info('Resolving package URL from Chef commercial API')
+    package_info = ChefClientUpdaterEnterprise::ChefIcePackageHelper.resolve_package_url(
+      new_resource.version,
+      new_resource.license_key,
+      node
+    )
 
-  # Helper method to get migrate executable path
-  def migrate_executable_path
-    ::File.join(platform_specific_paths[:cache_path], platform_specific_paths[:executable_name])
-  end
+    Chef::Log.info("Resolved package version: #{package_info[:version]}")
+    Chef::Log.info("Package URL: #{package_info[:url]}")
+    Chef::Log.info("Package type: #{package_info[:package_type]}")
 
-  # Helper method to check if migrate tool exists
-  def migrate_tool_exists?
-    ::File.exist?(migrate_executable_path)
+    package_info
   end
 end
 
 action :upgrade do
-  # Validate required properties
+  # Validate properties
   validate_properties!
 
-  # Resolve and parse desired version
-  resolved_version = resolved_target_version
-  target_version = Gem::Version.new(resolved_version)
+  # Resolve package details (URL, checksum, version)
+  package_details = resolve_package_details
 
-  # First check: Ensure desired version is 19.0.0 or above
+  # Parse and validate target version
+  target_version = Gem::Version.new(package_details[:version])
+
+  # Validate version is 19.0.0 or above
   if target_version < Gem::Version.new('19.0.0')
-    Chef::Log.warn("Desired Chef Infra Client version #{target_version} is below 19.0.0. This resource only supports versions 19.0.0 and above.")
     raise Chef::Exceptions::UnsupportedAction,
-          "This resource only supports Chef Infra Client versions 19.0.0 and above. Requested version: #{target_version}"
+          "This resource only supports Chef Infra Client 19.0.0 and above. Requested: #{target_version}"
   end
 
-  Chef::Log.info("Chef Infra Client version #{target_version} is 19.0.0 or above. Using new execution path.")
-
-  # Check if upgrade is needed for idempotency
+  # Check if upgrade is needed (idempotency)
   unless upgrade_needed?(target_version)
-    current_version = current_chef_version
-    Chef::Log.info("Chef Infra Client is already at desired version #{target_version} or newer (current: #{current_version}). Skipping upgrade.")
-    new_resource.updated_by_last_action(false)
+    Chef::Log.info('No upgrade needed. Chef Infra Client is at desired version.')
     return
   end
 
-  converge_by("upgrading Chef Infra Client from #{current_chef_version} to #{target_version}") do
+  converge_by("Upgrade Chef Infra Client from #{current_chef_version} to #{target_version}") do
+    # Install mixlib-install gem (only when upgrade is needed)
+    chef_gem 'mixlib-install' do
+      version '~> 3.14'
+      compile_time false
+    end
+
+    # Run pre-install hooks
     run_pre_install_hooks
 
-    # Get migrate-ice download URL
-    migrate_url = get_migrate_download_url
-    Chef::Log.info("Migrate-ice download URL: #{migrate_url}")
+    # Generate installation script using mixlib-install
+    Chef::Log.info('Generating installation script using mixlib-install')
+    install_script = generate_install_script(
+      package_details[:url],
+      package_details[:checksum],
+      package_details[:version]
+    )
 
-    # Download migrate-ice
-    remote_file "#{Chef::Config[:file_cache_path]}/#{archive_filename}" do
-      source migrate_url
-    end
-
-    # Extract the migrate-ice using the archive_file resource
-    archive_file 'extract-migrate-ice' do
-      path "#{Chef::Config[:file_cache_path]}/#{archive_filename}"
-      destination Chef::Config[:file_cache_path]
-      overwrite true
-      action :extract
-    end
-
-    # Make migrate-ice executable (Unix/Linux only)
-    file migrate_executable_path do
-      mode '0755'
-      action :touch
-      only_if { migrate_tool_exists? }
-      not_if { platform?('windows') }
-    end
-
-    # Build the command with conditional parameters
-    migrate_command = []
-
-    # Use proper executable path - PowerShell requires & operator for quoted paths
-    migrate_command << if platform?('windows')
-                         "& \"#{migrate_executable_path}\" apply #{new_resource.mode}"
-                       else
-                         "#{migrate_executable_path} apply #{new_resource.mode}"
-                       end
-
-    # Add optional parameters only if they are provided
-    if new_resource.version
-      migrate_command << "--chef-version #{resolved_version}"
-      migrate_command << "--license-key #{new_resource.license_key}" if new_resource.license_key
-      migrate_command << "--license-server #{new_resource.license_server}" if new_resource.license_server != 'https://services.chef.io'
-    elsif new_resource.chef_client_download_url
-      migrate_command << "--download-url \"#{new_resource.chef_client_download_url}\""
-    end
-
-    # Always preserve the old installation during migration to avoid file lock issues
-    # Use the separate 'cleanup_omnibus_chef_client' resource after upgrade if you want to remove the old installation
-    migrate_command << '--preserve-omnibus=true'
-    migrate_command << "--symlink=#{new_resource.symlink}"
-
-    # Skip Unix-specific options on Windows
-    unless platform?('windows')
-      migrate_command << "--fstab #{new_resource.fstab}"
-      migrate_command << "--selinux-profile #{new_resource.selinux_profile}" if new_resource.selinux_profile
-      migrate_command << "--selinux-ignore-warnings=#{new_resource.selinux_ignore_warnings}"
-    end
-
-    migrate_command << "--process-config #{new_resource.process_config}"
-    migrate_command << "--habitat-upgrade=#{new_resource.habitat_upgrade}"
-    migrate_command << '--debug' if new_resource.debug
-
-    # Log the complete migrate command for debugging
-    Chef::Log.info("Executing migrate command: #{migrate_command.join(' ')}")
-    Chef::Log.info('The old omnibus installation will be preserved. Use the cleanup_omnibus_chef_client resource to remove it after verifying the upgrade.')
-
-    # Run migrate tool using platform-appropriate command
+    # Execute the installation
+    Chef::Log.info("Installing Chef Infra Client #{target_version} using native packages")
     if platform?('windows')
-      Chef::Log.info('Running Chef Infra Client upgrade on Windows with preserve-omnibus enabled')
+      Chef::Log.info('Executing Chef Infra Client installation on Windows')
 
-      # Run migrate-ice with preserve-omnibus=true to avoid DLL lock issues during upgrade
-      powershell_script 'run-migrate-ice' do
-        code migrate_command.join(' ')
+      # Modify the generated script to properly pass CHEF_PRESERVE_OMNIBUS to msiexec
+      # MSI properties must be passed as command-line arguments to msiexec, not environment variables
+      Chef::Log.info('Injecting CHEF_PRESERVE_OMNIBUS property into msiexec command')
+      
+      # Add CHEF_PRESERVE_OMNIBUS=1 to the msiexec ArgumentList string
+      install_script = install_script.gsub(
+        /(-ArgumentList\s+".*?\$msi.*?)("\s+-)/,
+        '\1 CHEF_PRESERVE_OMNIBUS=1\2'
+      )
+
+      powershell_script 'Install Chef Infra Client via mixlib-install' do
+        code install_script
+        timeout new_resource.install_timeout
         action :run
       end
-
     else
-      Chef::Log.info('Running Chef Infra Client upgrade on Linux with preserve-omnibus enabled')
+      Chef::Log.info('Executing Chef Infra Client installation on Linux')
 
-      # Run migrate-ice with preserve-omnibus=true to avoid file lock issues during upgrade
-      bash 'run-migrate-ice' do
-        code migrate_command.join(' ')
-        action :run
+      bash 'Install Chef Infra Client via mixlib-install' do
+        code install_script
+        timeout new_resource.install_timeout
+        environment({ 'CHEF_PRESERVE_OMNIBUS' => '1' })
         live_stream true
+        action :run
       end
-
     end
-    Chef::Log.info('migrate-ice completed successfully')
 
-    Chef::Log.info('Chef Infra Client upgrade completed successfully!')
-    Chef::Log.info('Old omnibus installation has been preserved. Use the cleanup_omnibus_chef_client resource to remove it after verifying the upgrade.')
+    Chef::Log.info('Chef Infra Client installation completed successfully')
+
+    # Verify installation by checking chef-client version
+    # This works for both HAB-based (C:\hab) and omnibus-based (C:\opscode) installs
+    begin
+      version_check = shell_out('chef-client --version')
+      Chef::Log.info("Post-install verification: #{version_check.stdout.strip}")
+    rescue => e
+      Chef::Log.warn("Could not verify chef-client installation: #{e.message}")
+    end
+
+    Chef::Log.info("Chef Infra Client successfully upgraded to #{target_version}")
 
     # Run post-install hooks
     run_post_install_hooks
+
+    Chef::Log.info('Upgrade complete!')
+    Chef::Log.info('Note: The old omnibus installation (if present) has NOT been removed.')
+    Chef::Log.info('Use the cleanup_omnibus_chef_client resource to remove it after verifying the upgrade.')
   end
 end

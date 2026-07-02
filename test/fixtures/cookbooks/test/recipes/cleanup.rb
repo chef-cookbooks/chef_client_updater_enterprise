@@ -13,11 +13,8 @@ end
 
 # First upgrade to Chef 19+
 chef_client_updater_enterprise 'upgrade_before_cleanup' do
-  version node['version'] ? node['version'].to_s : '19.1.164'
-  mode 'online'
+  version node['version'] ? node['version'].to_s : '19.2.12'
   license_key node['license_key'] if node['license_key']
-  migrate_download_url node['migrate_download_url'] if node['migrate_download_url']
-  debug true
   action :upgrade
 end
 

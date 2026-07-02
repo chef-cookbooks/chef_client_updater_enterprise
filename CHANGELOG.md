@@ -2,6 +2,80 @@
 
 This file is used to list changes made in each version of the chef_client_updater_enterprise cookbook.
 
+## 2.0.0
+
+### Breaking Changes
+
+- **Complete architecture change**: Replaced migrate-ice tool with native package installation using mixlib-install
+  - Removed migrate-ice binary download and execution
+  - Now uses native Chef packages (RPM, DEB, MSI) directly via mixlib-install library
+  - Follows the same pattern as chef_client_updater cookbook for consistency
+  - Provides cleaner upgrade path with standard package managers (yum, apt, msiexec)
+
+- **Removed dependency on attributes file for resource properties**:
+  - `pre_install_script` and `post_install_script` now use direct property defaults (`[]`) instead of node attributes
+  - All resource configuration must now be done via resource properties, not attributes
+  - `attributes/default.rb` deprecated and marked for removal in future version
+  - Migration path: Set properties directly in resource instead of using `node.default['chef_client_updater'][...]`
+
+- **Removed migrate-ice specific properties**: `mode`, `migrate_download_url`, `symlink`, `fstab`, `process_config`, `selinux_profile`, `selinux_ignore_warnings`, `habitat_upgrade`, `debug`, `license_server`
+
+- **Removed migrate-ice specific attributes**: `chef_client_updater.mode`, `chef_client_updater.migrate_download_url`, `chef_client_updater.license_server`
+
+- **Property rename**: `chef_client_download_url` → `download_url_override` (aligns with chef_client_updater pattern)
+
+### New Features
+
+- **Smart Package Resolution**
+  - Automatically determines platform and architecture (x86_64, aarch64 for Linux)
+  - Fetches correct package type (rpm/deb/msi) based on platform family
+  - Supports both 'latest' version and specific version strings
+  - Validates Chef 19.0.0+ requirement
+
+- **Airgap/Offline Support**
+  - Supports custom package URLs via `download_url_override` property
+  - Requires SHA-256 checksum via `checksum` property for package verification
+  - Ideal for environments without internet access or custom package mirrors
+
+- **New resource properties**:
+  - `checksum` - SHA-256 checksum (required for airgap installations with download_url_override)
+  - `install_timeout` - Installation timeout in seconds (default: 600)
+  - `prevent_downgrade` - Prevents downgrading to older versions (default: true)
+
+### Improvements
+
+- **Improved idempotency**
+  - Moved `mixlib-install` gem installation inside converge_by block (only installs when upgrade is needed)
+  - Removed unused `mixlib-versioning` gem dependency (version comparison uses built-in Gem::Version)
+  - Resource now shows "up to date" when Chef version matches target version instead of reinstalling gems unnecessarily
+
+- **Better version management**
+  - Uses Gem::Version for accurate version comparison
+  - Prevents accidental downgrades (configurable via prevent_downgrade)
+  - Clear logging of current vs. target versions
+
+- **Better system integration**
+  - Leverages platform native package managers for installation
+  - Improved logging and error messages
+  - Better defaults aligned with common use cases
+
+### Bug Fixes
+
+- **Fixed Windows MSI installation failure (exit code 1603)**:
+  - `CHEF_PRESERVE_OMNIBUS` property now correctly passed to msiexec as a command-line argument
+  - Previous implementation attempted to pass it as an environment variable, which `Start-Process` doesn't inherit
+  - MSI properties must be injected into the ArgumentList string in the mixlib-install script
+  - Pattern: `-ArgumentList "/qn /i $msi"` → `-ArgumentList "/qn /i $msi CHEF_PRESERVE_OMNIBUS=1"`
+  - Fixes critical issue preventing Chef-ice 19+ installation on Windows when existing Chef 17-18 omnibus installation present
+
+### Documentation
+
+- **Clarified license_key requirement**: 
+  - `license_key` is only required when fetching from Chef commercial API (not using `download_url_override`)
+  - Can be set via resource property or `CHEF_LICENSE_KEY` environment variable
+  - Not needed for airgap/offline installations using `download_url_override`
+
+
 ## 1.0.1
 
 ### Major Changes
