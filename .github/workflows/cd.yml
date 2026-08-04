@@ -7,7 +7,7 @@ name: cd
 
 jobs:
   supermarket-deploy:
-    uses: chef/github-workflows/.github/workflows/cookbook_supermarket.yml@main
+    uses: chef/github-workflows/.github/workflows/cookbook-supermarket-deploy.yml@main
     secrets: inherit
     with:
       SUPERMARKET_USER: "chef"
