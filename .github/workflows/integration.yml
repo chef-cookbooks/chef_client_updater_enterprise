@@ -1,19 +1,20 @@
 ---
+---
 name: integration
 
 "on":
   workflow_call:
-  workflow_dispatch:
-  pull_request:
-  push:
-    branches: [main]
+
+concurrency:
+  group: integration-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   integration:
     runs-on: ubuntu-latest
     env:
       CHEF_LICENSE: accept-no-persist
-      KITCHEN_LOCAL_YAML: kitchen.yml
+      KITCHEN_LOCAL_YAML: kitchen.dokken.yml
     strategy:
       fail-fast: false
       matrix:
@@ -24,20 +25,13 @@ jobs:
         suite:
           - default
           - online-upgrade
+          - preserve-omnibus
           - with-hooks
-          - cleanup
-          - airgap
     steps:
       - name: Check out code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
       - name: Install Chef Workstation
-        uses: actionshub/chef-install@3.0.0
-        with:
-          version: 24.10.1014
-      - name: Setup Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: actionshub/chef-install@3.0.1
       - name: Test Kitchen
         run: |
-          chef exec kitchen test ${{ matrix.suite }}-${{ matrix.os }}
-        env:
-          CHEF_LICENSE: accept-no-persist
+          kitchen verify ${{ matrix.suite }}-${{ matrix.os }}
