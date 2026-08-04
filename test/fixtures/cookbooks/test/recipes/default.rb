@@ -12,11 +12,7 @@ link '/usr/bin/chef-client' do
 end
 
 chef_client_updater_enterprise 'basic_upgrade' do
-  version node['version'] ? node['version'].to_s : '19.1.164'
+  version node['version'] ? node['version'].to_s : '19.2.12'
   license_key node['license_key'] if node['license_key']
-  migrate_download_url node['migrate_download_url'] if node['migrate_download_url']
-  preserve_omnibus node['preserve_omnibus'] if node['preserve_omnibus']
-  fstab node['fstab'] if node['fstab']
-  debug node['debug'] if node['debug']
   action :upgrade
 end

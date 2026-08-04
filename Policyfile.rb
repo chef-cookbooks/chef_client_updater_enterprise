@@ -5,11 +5,12 @@ name 'chef_client_updater_enterprise'
 
 default_source :supermarket
 
-# Dummy run_list - Test Kitchen will override this with suite-specific run_lists
-run_list 'test::default'
+# Placeholder run_list - Test Kitchen overrides this with suite-specific run_lists
+# Policyfile requires at least one entry for validation
+run_list 'test::airgap'
 
 # Include the test fixtures cookbook which has recipes demonstrating resource usage
-cookbook 'test', path: 'fixtures/cookbooks/test'
+cookbook 'test', path: 'test/fixtures/cookbooks/test'
 
-# Include the main cookbook (parent directory since we're in test/)
-cookbook 'chef_client_updater_enterprise', path: '..'
+# Include the main cookbook
+cookbook 'chef_client_updater_enterprise', path: '.'

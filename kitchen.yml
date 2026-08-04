@@ -1,142 +1,49 @@
 ---
 driver:
-  name: dokken
-  privileged: true
-  chef_version: <%= ENV['CHEF_VERSION'] || '18' %>
+  name: vagrant
 
-transport:
-  name: dokken
+## The forwarded_port port feature lets you connect to ports on the VM guest
+## via localhost on the host.
+## see also: https://www.vagrantup.com/docs/networking/forwarded_ports
+
+#  network:
+#    - ["forwarded_port", {guest: 80, host: 8080}]
 
 provisioner:
-  name: dokken
-  chef_license: accept-no-persist
-  deprecations_as_errors: true
-  # Policyfile is only for Test Kitchen - not part of the resource library itself
-  policyfile: test/Policyfile.rb
-  policy_group: local
-  always_update_cookbooks: true
+  name: chef_infra
+
+  ## product_name and product_version specifies a specific Chef product and version to install.
+  ## see the Chef documentation for more details: https://docs.chef.io/workstation/config_yml_kitchen/
+  #  product_name: chef
+  #  product_version: 18
 
 verifier:
   name: inspec
 
 platforms:
   - name: almalinux-9
-    driver:
-      image: dokken/almalinux-9
-      pid_one_command: /usr/lib/systemd/systemd
-
-  # - name: amazonlinux-2023
-  #   driver:
-  #     image: dokken/amazonlinux-2023
-  #     pid_one_command: /usr/lib/systemd/systemd
-
-  # - name: centos-stream-9
-  #   driver:
-  #     image: dokken/centos-stream-9
-  #     pid_one_command: /usr/lib/systemd/systemd
-
-  # - name: debian-12
-  #   driver:
-  #     image: dokken/debian-12
-  #     pid_one_command: /bin/systemd
-  #     intermediate_instructions:
-  #       - RUN /usr/bin/apt-get update
-
-  # - name: fedora-latest
-  #   driver:
-  #     image: dokken/fedora-latest
-  #     pid_one_command: /usr/lib/systemd/systemd
-
-  # - name: opensuse-leap-15
-  #   driver:
-  #     image: dokken/opensuse-leap-15
-  #     pid_one_command: /usr/lib/systemd/systemd
-
-  # - name: oraclelinux-9
-  #   driver:
-  #     image: dokken/oraclelinux-9
-  #     pid_one_command: /usr/lib/systemd/systemd
-
-  # - name: rockylinux-9
-  #   driver:
-  #     image: dokken/rockylinux-9
-  #     pid_one_command: /usr/lib/systemd/systemd
-
-  # - name: ubuntu-22.04
-  #   driver:
-  #     image: dokken/ubuntu-22.04
-  #     pid_one_command: /bin/systemd
-  #     intermediate_instructions:
-  #       - RUN /usr/bin/apt-get update
-
-  # - name: ubuntu-24.04
-  #   driver:
-  #     image: dokken/ubuntu-24.04
-  #     pid_one_command: /bin/systemd
-  #     intermediate_instructions:
-  #       - RUN /usr/bin/apt-get update
+  - name: amazonlinux-2023
+  - name: centos-stream-9
+  - name: debian-12
+  - name: fedora-latest
+  - name: opensuse-leap-15
+  - name: oraclelinux-9
+  - name: rockylinux-9
+  - name: ubuntu-24.04
 
 suites:
-  # Basic upgrade test
   - name: default
-    run_list:
-      - recipe[test::default]
-    attributes:
-      version: "19.1.164"
-      migrate_download_url: "https://chef18-test.s3.ap-south-1.amazonaws.com/migration-ice-1.2.26-Linux-x86_64.tar.gz"
-      license_key: "tmns-65560889-4977-46bf-8a29-5ba93f914ba8-3190"
-      fstab: "ignore"  # Skip fstab handling in Docker containers
-      debug: true
     verifier:
       inspec_tests:
         - test/integration/default
-      inputs:
-        chef_version: "19.1.164"
-        preserve_omnibus: false
-
-  # Online upgrade with license key
-  - name: online-upgrade
-    run_list:
-      - recipe[test::online_upgrade]
-    attributes:
-      version: "19.1.164"
-      license_key: "tmns-65560889-4977-46bf-8a29-5ba93f914ba8-3190"
-      fstab: "ignore"  # Skip fstab handling in Docker containers
-      debug: true
-    verifier:
-      inspec_tests:
-        - test/integration/online_upgrade
-      inputs:
-        chef_version: "19.1.164"
-
-  # Upgrade with preserve_omnibus enabled
-  - name: preserve-omnibus
-    run_list:
-      - recipe[test::preserve_omnibus]
-    attributes:
-      version: "19.1.164"
-      migrate_download_url: "https://chef18-test.s3.ap-south-1.amazonaws.com/migration-ice-1.2.26-Linux-x86_64.tar.gz"
-      license_key: "tmns-65560889-4977-46bf-8a29-5ba93f914ba8-3190"
-      debug: true
-      preserve_omnibus: true
-    verifier:
-      inspec_tests:
-        - test/integration/preserve_omnibus
-      inputs:
-        chef_version: "19.1.164"
-        preserve_omnibus: true
-
-  # # Upgrade with pre/post install hooks
-  - name: with-hooks
+  - name: with_hooks
     run_list:
       - recipe[test::with_hooks]
     attributes:
-      version: "19.1.164"
-      migrate_download_url: "https://chef18-test.s3.ap-south-1.amazonaws.com/migration-ice-1.2.26-Linux-x86_64.tar.gz"
-      license_key: "tmns-65560889-4977-46bf-8a29-5ba93f914ba8-3190"
-      debug: true
+      version: '19.2.12'
+      license_key: <%= ENV['CHEF_LICENSE_KEY'] %>
     verifier:
       inspec_tests:
-        - test/integration/default
+        - test/integration/with_hooks
       inputs:
-        chef_version: "19.1.164"
+        chef_version: '19.2.12'

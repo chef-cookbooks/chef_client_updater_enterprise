@@ -1,0 +1,36 @@
+---
+name: integration
+
+"on":
+  workflow_call:
+
+concurrency:
+  group: integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    env:
+      CHEF_LICENSE: accept-no-persist
+      KITCHEN_LOCAL_YAML: kitchen.dokken.yml
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - almalinux-9
+          - ubuntu-22.04
+          - ubuntu-24.04
+        suite:
+          - default
+          - online-upgrade
+          - preserve-omnibus
+          - with-hooks
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v6
+      - name: Install Chef Workstation
+        uses: actionshub/chef-install@3.0.1
+      - name: Test Kitchen
+        run: |
+          kitchen verify ${{ matrix.suite }}-${{ matrix.os }}
