@@ -1,6 +1,6 @@
 # chef_client_updater_enterprise Resource
 
-Upgrades Chef Infra Client from Omnibus-based versions (17-18) to Habitat-based version 19.0+ using the migrate-ice tool.
+Install/Upgrades Chef Infra Client Habitat-based version 19.0+.
 
 **Important:** This resource always preserves the old omnibus installation during upgrade to avoid file locking issues.
 
