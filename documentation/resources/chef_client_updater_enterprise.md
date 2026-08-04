@@ -2,7 +2,7 @@
 
 Install/Upgrades Chef Infra Client Habitat-based version 19.0+.
 
-**Important:** This resource always preserves the old omnibus installation during upgrade to avoid file locking issues.
+**Important:** This resource always preserves the old omnibus installation if it exists during upgrade to avoid file locking issues.
 
 ## Actions
 
