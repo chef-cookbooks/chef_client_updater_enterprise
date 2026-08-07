@@ -1,0 +1,57 @@
+---
+driver:
+  name: ec2
+  region: us-west-2
+  subnet_id: subnet-044d7de3548d5a434
+  security_group_ids: sg-071f219c0b0c4d093
+  instance_type: t3a.large
+  retryable_tries: 120
+  associate_public_ip: true
+  ebs_optimized: true
+  block_device_mappings:
+    - device_name: /dev/sda1
+      ebs:
+        volume_type: gp3
+        volume_size: 200
+        delete_on_termination: true
+  shared_credentials_profile: saml
+  skip_cost_warning: true
+  tags:
+    Created-By: Test Kitchen
+
+platforms:
+  - name: rhel-9
+    driver:
+      tags:
+        Name: <%= ENV['USER'] %>-tk-rhel-9
+  - name: rhel-10
+    driver:
+      tags:
+        Name: <%= ENV['USER'] %>-tk-rhel-10
+  - name: opensuse-leap-16
+    driver:
+      image_id: ami-01e8f34bf515f1207
+      tags:
+        Name: <%= ENV['USER'] %>-tk-opensuse-leap-16
+    transport:
+      username: ec2-user
+  - name: ubuntu-24.04
+    driver:
+      tags:
+        Name: <%= ENV['USER'] %>-tk-ubuntu-24.04
+  - name: ubuntu-26.04
+    driver:
+      tags:
+        Name: <%= ENV['USER'] %>-tk-ubuntu-26.04
+  - name: windows-11
+    driver:
+      tags:
+        Name: <%= ENV['USER'] %>-tk-windows-11
+  - name: windows-2022
+    driver:
+      tags:
+        Name: <%= ENV['USER'] %>-tk-windows-2022
+  - name: windows-2025
+    driver:
+      tags:
+        Name: <%= ENV['USER'] %>-tk-windows-2025

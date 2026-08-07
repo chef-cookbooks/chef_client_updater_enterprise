@@ -1,7 +1,0 @@
----
-name: default
-title: Chef Client Updater Enterprise Tests
-license: Apache-2.0
-copyright: Copyright 2025, The Authors
-summary: Verify Chef Infra Client upgrade functionality
-version: 0.1.0

@@ -1,10 +1,11 @@
 ---
-name: ci
-
 "on":
   pull_request:
   push:
     branches: [main]
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -15,7 +16,12 @@ jobs:
     uses: ./.github/workflows/lint.yml
     secrets: inherit
 
-  integration:
+  unit:
+    uses: ./.github/workflows/unit.yml
     needs: lint
+    secrets: inherit
+
+  integration:
     uses: ./.github/workflows/integration.yml
+    needs: unit
     secrets: inherit

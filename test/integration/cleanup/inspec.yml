@@ -1,7 +1,0 @@
----
-name: cleanup
-title: Cleanup Omnibus Chef Tests
-license: Apache-2.0
-copyright: Copyright 2025, The Authors
-summary: Verify old omnibus Chef installation cleanup
-version: 0.1.0

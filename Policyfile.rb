@@ -1,16 +1,19 @@
-# Policyfile for chef_client_updater_enterprise cookbook testing
-# This file is ONLY used by Test Kitchen - not part of the resource library itself
+# frozen_string_literal: true
+# Policyfile.rb - Describe how you want Chef Infra Client to build your system.
+#
+# For more information on the Policyfile feature, visit
+# https://docs.chef.io/policyfile/
 
 name 'chef_client_updater_enterprise'
 
 default_source :supermarket
 
-# Placeholder run_list - Test Kitchen overrides this with suite-specific run_lists
-# Policyfile requires at least one entry for validation
-run_list 'test::airgap'
+run_list 'chef_client_updater_enterprise_test::default'
 
-# Include the test fixtures cookbook which has recipes demonstrating resource usage
-cookbook 'test', path: 'test/fixtures/cookbooks/test'
-
-# Include the main cookbook
 cookbook 'chef_client_updater_enterprise', path: '.'
+cookbook 'chef_client_updater_enterprise_test', path: 'test/cookbooks/chef_client_updater_enterprise_test'
+
+named_run_list :preserve_omnibus, 'recipe[chef_client_updater_enterprise_test::preserve_omnibus]'
+named_run_list :remove_omnibus,   'recipe[chef_client_updater_enterprise_test::remove_omnibus]'
+named_run_list :multi_version,    'recipe[chef_client_updater_enterprise_test::multi_version]'
+named_run_list :scheduler_fix,    'recipe[chef_client_updater_enterprise_test::scheduler_fix]'
