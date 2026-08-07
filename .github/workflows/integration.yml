@@ -12,7 +12,7 @@ concurrency:
 env:
   HAB_LICENSE: accept-no-persist
   CHEF_LICENSE: accept-no-persist
-  CHEF_LICENSE_KEY: ${{ vars.CHEF_LICENSE_KEY }}
+  CHEF_LICENSE_KEY: ${{ secrets.CHEF_LICENSE_KEY }}
 
 jobs:
   dokken:
@@ -40,7 +40,7 @@ jobs:
       - name: Install Chef
         uses: actionshub/chef-install@main
         with:
-          license: ${{ vars.CHEF_LICENSE_KEY }}
+          license: ${{ secrets.CHEF_LICENSE_KEY }}
           chefDownloadUrl: chefdownload-commercial.chef.io
           project: chef-workstation-enterprise
           version: latest
@@ -78,7 +78,7 @@ jobs:
           docker exec \
             -e CHEF_LICENSE=accept-no-persist \
             -e HAB_LICENSE=accept-no-persist \
-            -e CHEF_LICENSE_KEY="${{ vars.CHEF_LICENSE_KEY }}" \
+            -e CHEF_LICENSE_KEY="${{ secrets.CHEF_LICENSE_KEY }}" \
             "$container" sh -c '
               export TEST_KITCHEN=1 IS_KITCHEN=true
               root=/tmp/kitchen
@@ -121,7 +121,7 @@ jobs:
       - name: Install Chef
         uses: actionshub/chef-install@main
         with:
-          license: ${{ vars.CHEF_LICENSE_KEY }}
+          license: ${{ secrets.CHEF_LICENSE_KEY }}
           chefDownloadUrl: chefdownload-commercial.chef.io
           project: chef-workstation-enterprise
           version: latest
