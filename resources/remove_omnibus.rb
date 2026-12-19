@@ -82,15 +82,34 @@ action :remove do
         'package found to remove.'
       )
     end
+  elsif platform_family?('debian')
+    # A plain `package`/`apt_package action :remove` (i.e. `apt-get remove`)
+    # can refuse with exit 100 ("Unmet dependencies") when apt sees an
+    # unresolved dependency graph on the box (for example a host that also
+    # carries chef-workstation). `--force-depends` makes dpkg remove the legacy
+    # omnibus package regardless. dpkg_package still uses Chef's own `dpkg-query`-backed idempotency
+    # check (unlike the Habitat-package case in cleanup.rb, dpkg's notion of
+    # "installed" is exactly what's wanted here), so this stays a first-class
+    # Chef resource rather than a hand-rolled `execute`.
+    dpkg_package new_resource.legacy_omnibus_package do
+      action :remove
+      options '--force-depends'
+      ignore_failure true
+    end
   elsif linux?
     package new_resource.legacy_omnibus_package do
       action :remove
       ignore_failure true
     end
   elsif platform?('mac_os_x')
-    # Forget pkg receipts on macOS so future installs don't collide
-    execute 'pkgutil --forget com.chef.chef' do
-      only_if { shell_out('pkgutil --pkg-info com.chef.chef').exitstatus.zero? }
+    # Forget the omnibus pkg receipt(s) on macOS so future installs don't collide.
+    # Omnibus registers com.getchef.pkg.chef, not a name derived from the package
+    # (see Helpers::MACOS_PKG_RECEIPTS). chef-ice's own receipt is never touched.
+    macos_pkg_receipts(new_resource.legacy_omnibus_package).each do |receipt|
+      execute "pkgutil --forget #{receipt}" do
+        command ['pkgutil', '--forget', receipt]
+        only_if { shell_out('pkgutil', '--pkg-info', receipt).exitstatus.zero? }
+      end
     end
   end
 
@@ -120,6 +139,16 @@ action :remove do
       recursive true
       action :delete
       only_if { ::Dir.exist?(omnibus_dir) }
+    end
+  end
+
+  # Matches Chef's documented macOS uninstall: remove the omnibus symlinks in
+  # /usr/local/bin. Links already repointed at chef-ice are left alone.
+  if platform?('mac_os_x')
+    legacy_omnibus_symlinks(chef_client_binlink_dir, omnibus_dir).each do |path|
+      link path do
+        action :delete
+      end
     end
   end
 end
