@@ -4,8 +4,11 @@ This file is used to list changes made in each version of the chef_client_update
 
 ## Unreleased
 
-## 0.4.0 (2026-12-13)
+## 1.0.0 (2026-12-19)
 
+- CI: update the GitHub Actions to their latest releases (`actions/checkout` v7,
+  `DavidAnson/markdownlint-cli2-action` v25) and drop `r7kamura/rubocop-problem-matchers-action`
+  (annotations only; Cookstyle itself still runs and fails the job)
 - binlinks: the Linux binlink directory is `/bin` (was `/usr/bin`); `chef_client_binlink_path` and
   the scheduler resources follow it
 - install: new `windows_target_dir` property (shared by every resource) and `FS_ROOT` handling pick
