@@ -1,0 +1,9 @@
+---
+config:
+  line-length: false  # MD013
+ignores:
+  - .github/copilot-instructions.md
+  - AGENTS.md
+  - CODE_OF_CONDUCT.md
+  - CONTRIBUTING.md
+  - TESTING.md

@@ -1,210 +1,112 @@
-# chef_client_updater_enterprise
+# chef_client_updater_enterprise cookbook
 
-[![License](https://img.shields.io/badge/License-Apache%202.0-green.svg)](https://opensource.org/licenses/Apache-2.0)
-
-This cookbook provides custom resources for upgrading Chef Infra Client to Habitat-based versions (19.0+) using native package installation (RPM, DEB, MSI). It leverages mixlib-install for reliable, idempotent upgrades with built-in safety mechanisms.
+Installs and manages Chef Infra Client via `chef-ice` native OS packages resolved through [Chef's Commercial Download API](https://docs.chef.io/download/commercial/), creates [Habitat](https://www.habitat.sh/) binlinks for `chef/chef-infra-client`, and handles cleanup of legacy omnibus installations.
 
 ## Requirements
 
-### Platforms
-- Ubuntu / Debian (DEB packages)
-- Red Hat Enterprise Linux / CentOS / Oracle Linux / Amazon Linux / Fedora (RPM packages)
-- Windows Server 2019+ / Windows 10+ (MSI packages)
+Chef Infra Client >= 17.0 (required for the `use` partial DSL).
 
-### Chef
-- Chef Infra Client 16.0+
+chef-ice releases **19.4.46.1 and newer** on Linux (rpm/deb), macOS (dmg) and Windows (msi). Older
+releases are unsupported but not blocked by the cookbook; do not pin or mirror them. The version
+you migrate from (any omnibus Chef Infra Client) does not matter. With `download_url` and
+`version 'latest'`, macOS reads the version from the downloaded `.pkg` metadata for idempotency.
 
-### Dependencies
-- mixlib-install gem (~> 3.14) - automatically installed if not present
+The cookbook and its test suites use the `stable` channel by default.
+
+| Platform | Stable chef-ice architectures |
+| --- | --- |
+| Linux | `x86_64`, `aarch64` |
+| Windows | `x86_64`. The cookbook requests `aarch64` on Windows ARM64, but the native MSI has not been published yet. |
+| macOS 14+ | Apple Silicon (`arm64`) only. Intel Macs are not supported. |
+
+On macOS Habitat lives under `/opt/hab` and binlinks go to `/usr/local/bin`.
 
 ## Resources
 
-This cookbook provides two custom resources:
-
-- **`chef_client_updater_enterprise`** - Upgrades Chef Infra Client to version 19.0+ using native packages
-- **`cleanup_omnibus_chef_client`** - Removes old omnibus Chef installations (optional)
-
-See [documentation/](documentation/) for detailed resource documentation.
+- [chef_client_updater_enterprise_install](documentation/resources/install.md)
+- [chef_client_updater_enterprise_binlinks](documentation/resources/binlinks.md)
+- [chef_client_updater_enterprise_cleanup](documentation/resources/cleanup.md)
+- [chef_client_updater_enterprise_remove_omnibus](documentation/resources/remove_omnibus.md)
+- [chef_client_updater_enterprise_scheduler_reconvergence](documentation/resources/scheduler_reconvergence.md)
 
 ## Usage
 
-The resource supports two installation modes:
-
-### Mode 1: Online Installation (Chef Commercial API)
-
-Download packages directly from Chef's commercial API. **Requires a license key**.
+Set the `CHEF_LICENSE_KEY` environment variable on your nodes, then use the install resource:
 
 ```ruby
-# Using license_key property
-chef_client_updater_enterprise 'upgrade_to_chef_19' do
-  version '19.2.12'  # or 'latest'
-  license_key 'your-license-key-here'
-  action :upgrade
-end
+chef_client_updater_enterprise_install 'default'
+```
 
-# OR using CHEF_LICENSE_KEY environment variable
-# export CHEF_LICENSE_KEY='your-license-key-here'
-chef_client_updater_enterprise 'upgrade_to_chef_19' do
-  version '19.2.12'  # or 'latest'
-  action :upgrade
+`CHEF_LICENSE_KEY` must be exported wherever the converge runs (Test Kitchen drivers, CI runners,
+production nodes) — the `install` resource's `license_key` property defaults to reading it from the
+environment, and the installer's migration fails without a valid key.
+
+This downloads the latest stable `chef-ice` package and installs it with the native installer
+(`rpm_package`, `dpkg_package`, `dmg_package` or `windows_package`), which runs the migration itself,
+preserving any previously installed `chef-ice` version and the legacy omnibus install, and creates
+Habitat binlinks. Installer settings are passed via `/tmp/chef_env` (root-only, deleted by the
+installer) on Linux/macOS and MSI properties on Windows.
+
+To leave binlinking entirely to you (the installer is told to skip it too):
+
+```ruby
+chef_client_updater_enterprise_install 'default' do
+  manage_binlinks false
 end
 ```
 
-### Mode 2: Airgap/Offline Installation
+`preserve_omnibus false` is ignored, with a warning, while chef-client itself runs from the omnibus
+install; use `chef_client_updater_enterprise_remove_omnibus` on a later run instead. The running `chef-client` process is **not** re-executed or
+replaced — the new client takes effect on the next chef-client run. If the node has a
+`chef_client_cron`/`chef_client_launchd`/`chef_client_systemd_timer`/`chef_client_scheduled_task`
+schedule declared, the install resource repoints it at the newly installed client so that next
+scheduled run picks it up.
 
-Use a custom package URL (internal mirror, S3, etc.). **Does NOT require a license key**.
-
-```ruby
-chef_client_updater_enterprise 'airgap_upgrade' do
-  version '19.2.12'
-  download_url_override 'https://internal-mirror.example.com/chef-ice-19.2.12-1.el9.x86_64.rpm'
-  checksum 'abc123def456...'  # SHA-256 checksum (required for verification)
-  action :upgrade
-end
-```
-
-**Important**: When using `download_url_override`, you MUST provide the `checksum` property. The `license_key` is NOT needed in airgap mode.
-
-### Installation Method
-
-This cookbook uses **native package installation** via mixlib-install:
-
-- **Linux**: Installs RPM (RHEL/CentOS/Fedora) or DEB (Ubuntu/Debian) packages using system package managers
-- **Windows**: Installs MSI packages using Windows Installer
-
-The installation is:
-- **Idempotent**: Skips if already at target version
-- **Safe**: Validates version requirements (19.0.0+)
-- **Smart**: Automatically detects platform and architecture
-- **Licensed**: Uses Chef commercial API for package downloads (online mode only)
-
-### Important: Omnibus Cleanup
-
-If upgrading from Chef Infra Client 17 or 18 (omnibus-based), the old installation at `/opt/chef` (Linux) or `C:\opscode` (Windows) may remain after installing Chef 19+. This is expected behavior as Habitat-based Chef 19 uses different installation paths.
-
-**To clean up old omnibus installations:**
+To also clean up old versions and remove a legacy omnibus installation:
 
 ```ruby
-# After verifying Chef 19 works correctly
-cleanup_omnibus_chef_client 'cleanup' do
-  action :cleanup
+chef_client_updater_enterprise_install 'default'
+
+chef_client_updater_enterprise_cleanup 'default' do
+  keep_versions 1
 end
+
+chef_client_updater_enterprise_remove_omnibus 'default'
 ```
 
-This separation allows you to:
-- Verify the new Chef 19 installation works before removing old files
-- Roll back if needed (by reinstalling old version)
-- Control when cleanup happens
+See [documentation/resources/install.md](documentation/resources/install.md) for details on the multi-version preservation and scheduler reconvergence mechanisms.
 
-### Complete Workflow Example
+## Testing
 
-```ruby
-# 1. Upgrade to Chef 19 with hooks
-chef_client_updater_enterprise 'upgrade_to_chef_19' do
-  version 'latest'
-  license_key 'your-license-key'
-  install_timeout 1800
+This cookbook uses Test Kitchen with Vagrant, Dokken, and live EC2 drivers:
 
-  # Pre-install: Stop services, backup configs, etc.
-  pre_install_script [
-    'echo "Stopping Chef client service..."',
-    'systemctl stop chef-client || true',
-  ]
+```bash
+# Vagrant (kitchen.yml)
+kitchen converge
 
-  # Post-install: Verify installation, restart services
-  post_install_script [
-    'echo "Verifying Chef 19 installation..."',
-    'chef-client --version',
-    'systemctl start chef-client || true',
-  ]
+# Dokken (kitchen.dokken.yml)
+KITCHEN_LOCAL_YAML=kitchen.dokken.yml kitchen converge
 
-  action :upgrade
-end
-
-# 2. Cleanup old installation (after verifying Chef 19 works)
-cleanup_omnibus_chef_client 'remove_old_chef' do
-  action :cleanup
-end
+# Live EC2 (kitchen.ec2.yml) — required for platforms without a Vagrant/Dokken box,
+# e.g. windows-2022 and rhel-9. Requires AWS credentials and a Chef license key.
+KITCHEN_LOCAL_YAML=kitchen.ec2.yml CHEF_LICENSE_KEY=<your-license-key> kitchen converge
 ```
 
-### Using Pre/Post Install Hooks
+GitHub Actions (`.github/workflows/integration.yml`) runs Dokken suites on x86_64 Linux and
+ARM64 Ubuntu and AlmaLinux containers on a native ARM64 runner. The proxy jobs run on
+`ubuntu-latest`, `macos-latest`, and `windows-latest`, installing omnibus Chef 18 before converging
+to exercise migration; the Ubuntu job runs Test Kitchen from Habitat and converges the runner itself
+over SSH, because Chef Workstation conflicts with chef-ice. Every platform runs the same six suites.
+The `multi-version` suite starts from the Habitat package `chef/chef-infra-client/19.4.46` (installed
+by the workflow with `HAB_AUTH_TOKEN` before Kitchen runs), upgrades to the latest stable and
+checks that cleanup removed the old release unless another installed Habitat package (the runner's
+Chef Workstation on macOS and Windows) depends on it. It tests a Habitat release transition, not a
+native package-to-package upgrade.
 
-The resource supports running custom shell commands before and after installation:
+The Windows matrix includes `windows-11-arm`, excluded until native stable ARM64 builds of
+chef-ice, Chef Workstation, and omnibus Chef 18 are available. Remove the matrix exclusion to
+enable those jobs.
 
-```ruby
-chef_client_updater_enterprise 'upgrade' do
-  version '19.2.12'
-  license_key 'your-license-key'
+## License
 
-  # Platform-specific pre-install hooks
-  pre_install_script(
-    if platform?('windows')
-      [
-        'Write-Host "Preparing for upgrade..."',
-        'Stop-Service chef-client -ErrorAction SilentlyContinue',
-        'Get-Process chef-client | Stop-Process -Force -ErrorAction SilentlyContinue',
-      ]
-    else
-      [
-        'echo "Preparing for upgrade..."',
-        'systemctl stop chef-client || true',
-        '/opt/chef/bin/chef-client --version > /tmp/pre-upgrade-version.txt',
-      ]
-    end
-  )
-
-  # Post-install hooks for verification
-  post_install_script(
-    if platform?('windows')
-      [
-        'Write-Host "Verifying upgrade..."',
-        'chef-client --version',
-        'Test-Path C:\hab\bin\chef-client.bat',
-      ]
-    else
-      [
-        'echo "Verifying upgrade..."',
-        'chef-client --version',
-        'which chef-client',
-        'ls -la /hab/bin/chef-client',
-      ]
-    end
-  )
-
-  action :upgrade
-end
-```
-
-**Note**: All configuration is done via resource properties. The attributes file (`attributes/default.rb`) is deprecated and will be removed in a future version.
-
-
-```ruby
-# Step 1: Upgrade to Chef 19
-chef_client_updater_enterprise 'upgrade' do
-  version '19.2.12'
-  license_key 'tmns-xxxxx-xxxxx-xxxxx'
-  action :upgrade
-end
-
-# Step 2: Run Chef and verify everything works
-# (Monitor for a few days/weeks)
-
-# Step 3: Clean up old omnibus installation
-cleanup_omnibus_chef_client 'cleanup' do
-  action :cleanup
-end
-```
-
-## License and Authors
-
-- **Copyright**: 2025, The Authors
-- **License**: Apache License, Version 2.0
-
-## Contributing
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with tests
-4. Run the test suite
-5. Submit a pull request
-
+Apache-2.0

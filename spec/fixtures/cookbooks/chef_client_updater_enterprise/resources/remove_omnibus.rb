@@ -1,0 +1,1 @@
+../../../../../resources/remove_omnibus.rb

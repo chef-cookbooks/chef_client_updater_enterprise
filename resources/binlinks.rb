@@ -1,0 +1,138 @@
+# frozen_string_literal: true
+#
+# Cookbook:: chef_client_updater_enterprise
+# Resource:: binlinks
+#
+# Copyright:: 2026, Corey Hemminger
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+unified_mode true
+
+resource_name :chef_client_updater_enterprise_binlinks
+provides :chef_client_updater_enterprise_binlinks
+
+use 'partials'
+
+property :force, [true, false],
+         desired_state: false,
+         default: true,
+         description: 'Overwrite an existing non-symlink file at the destination path.'
+
+default_action :create
+
+action_class do
+  include ChefClientUpdaterEnterprise::Helpers
+
+  # The release directory to binlink: the newest (highest version, then release) for
+  # version 'latest', else the newest of the requested version. Nil when nothing is installed.
+  def resolved_dir
+    dirs = hab_pkg_dirs(new_resource.habitat_package)
+    return if dirs.empty?
+
+    hab_pkg_dir_for(new_resource.habitat_package, new_resource.version) ||
+      raise(Chef::Exceptions::ValidationFailed,
+            "chef_client_updater_enterprise_binlinks: Requested version '#{new_resource.version}' " \
+            "not found in Habitat package store. Installed dirs: #{dirs.join(', ')}")
+  end
+
+  def resolved_ident
+    dir = resolved_dir
+    hab_ident_for_dir(new_resource.habitat_package, dir) if dir
+  end
+
+  # True when `dest` is already a symlink pointing into the resolved package's
+  # install directory. Used to make the binlink `execute` resource idempotent —
+  # `hab pkg binlink --force` itself only replaces a symlink when its target
+  # differs, but Chef's `execute` resource has no idempotency detection of its
+  # own and would otherwise report "changed" on every converge.
+  def binlink_current?(dest, ident)
+    return false unless ident
+    return false unless ::File.symlink?(dest)
+
+    ::File.readlink(dest).include?("/#{ident}/")
+  rescue Errno::ENOENT
+    false
+  end
+end
+
+action :create do
+  unless windows?
+    dest = chef_client_binlink_path
+
+    # Only remove a pre-existing stale destination when it is a *non-symlink* file
+    # (e.g. an old omnibus binary at /bin/chef-client). `hab pkg binlink --force`
+    # already replaces a symlink whose target has changed on its own.
+    file dest do
+      action :delete
+      only_if do
+        next false unless new_resource.force
+        next false if ::File.directory?(dest)
+        next false if ::File.symlink?(dest)
+        next false unless ::File.exist?(dest)
+
+        true
+      end
+    end
+
+    execute 'hab pkg binlink chef-client' do
+      command lazy {
+        ident = resolved_ident
+        raise Chef::Exceptions::ValidationFailed,
+              'chef_client_updater_enterprise_binlinks: No installed Habitat package found.' unless ident
+
+        "#{hab_binary} pkg binlink --force #{ident} chef-client"
+      }
+      environment hab_env
+      not_if { hab_pkg_dirs(new_resource.habitat_package).empty? }
+      not_if { binlink_current?(dest, resolved_ident) }
+    end
+  end
+
+  if windows?
+    dest_dir = chef_client_binlink_dir
+    directory dest_dir do
+      action :create
+    end
+
+    execute 'hab pkg binlink chef-client windows' do
+      command lazy {
+        ident = resolved_ident
+        raise Chef::Exceptions::ValidationFailed,
+              'chef_client_updater_enterprise_binlinks: No installed Habitat package found.' unless ident
+        "\"#{hab_binary}\" pkg binlink --force #{ident} chef-client.bat"
+      }
+      environment hab_env
+      not_if { hab_pkg_dirs(new_resource.habitat_package).empty? }
+      not_if { windows_binlink_targets?(chef_client_binlink_path, resolved_dir) }
+    end
+
+    windows_path dest_dir do
+      action :add
+      not_if do
+        # `windows_path :add` never reports its nested env as up to date, so read the
+        # live Machine PATH ourselves, falling back to this process's PATH.
+        current_path = windows_machine_env('path') || ENV['PATH'].to_s
+        current_path.split(';').any? { |p| p.casecmp(dest_dir).zero? }
+      end
+    end
+  end
+end
+
+action :remove do
+  dest = chef_client_binlink_path
+
+  file dest do
+    action :delete
+  end
+end

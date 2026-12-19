@@ -1,0 +1,1 @@
+../../../../../resources/binlinks.rb

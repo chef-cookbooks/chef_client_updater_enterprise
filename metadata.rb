@@ -1,30 +1,16 @@
 name 'chef_client_updater_enterprise'
-maintainer 'The Authors'
-maintainer_email 'you@example.com'
-license 'All Rights Reserved'
-description 'Provides custom resource for upgrading Chef Infra Client in enterprise environments'
-version '1.0.2'
-chef_version '>= 16.0'
+maintainer 'Corey Hemminger'
+maintainer_email 'hemminger@hotmail.com'
+license 'Apache-2.0'
+description 'Installs and manages Chef Infra Client via chef-ice native OS packages, Habitat binlinks, and cleanup of legacy omnibus installations.'
+version '1.0.0'
 
-# Supports
-supports 'ubuntu'
-supports 'debian'
-supports 'redhat'
-supports 'centos'
-supports 'oracle'
-supports 'scientific'
-supports 'amazon'
-supports 'fedora'
-supports 'windows'
+# Resource:: partials with the `use` directive require Chef Infra Client >= 17.0.
+chef_version '>= 17.0'
 
-# The `issues_url` points to the location where issues for this cookbook are
-# tracked.  A `View Issues` link will be displayed on this cookbook's page when
-# uploaded to a Supermarket.
-#
-# issues_url 'https://github.com/<insert_org_here>/chef_client_updater_enterprise/issues'
+issues_url 'https://github.com/chef-cookbooks/chef_client_updater_enterprise/issues'
+source_url 'https://github.com/chef-cookbooks/chef_client_updater_enterprise'
 
-# The `source_url` points to the development repository for this cookbook.  A
-# `View Source` link will be displayed on this cookbook's page when uploaded to
-# a Supermarket.
-#
-# source_url 'https://github.com/<insert_org_here>/chef_client_updater_enterprise'
+%w(amazon centos debian fedora mac_os_x opensuseleap oracle redhat suse ubuntu windows).each do |os|
+  supports os
+end
